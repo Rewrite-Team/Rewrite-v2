@@ -1,14 +1,18 @@
-# Rewrite — ERD (데이터 구조 설계 v0.1)
+# Rewrite — ERD (데이터 구조 설계 v0.2)
 
 > 기준: [requirements.md](requirements.md) v0.3, [chat-replies.md](chat-replies.md), 프로토타입 저장소 `prototype/js/core.js`(`rewrite-proto-v14`).
-> 프로토타입은 계정마다 JSON 문서 하나를 localStorage에 둔다. 이 문서는 그것을 **실제 서버용 관계형 DB(PostgreSQL 기준)** 로 옮긴 설계다.
+> 프로토타입은 계정마다 JSON 문서 하나를 localStorage에 둔다. 이 문서는 그것을 **실제 서버용 관계형 DB(PostgreSQL 기준)** 로 옮긴 설계다. 서비스는 **웹과 앱(iOS·Android)** 을 함께 지원한다.
+
+> **도메인별 확정 현황** (하나씩 논의해 확정 중)
+> - ✅ 2.1 계정·설정 — 2026-12-01 확정
+> - ⏳ 나머지 도메인 — v0.1 초안. **기획 변경: 휴지통이 없어지고(확인 후 즉시 삭제) 보관함(보내기·꺼내기)이 생긴다.** 휴지통 관련 내용(`trash_items`, ⟂ 표시, §4)은 해당 도메인을 정할 때 고친다.
 
 ## 0. 설계 원칙
 
 | # | 원칙 | 이유 |
 |---|---|---|
 | 1 | 모든 최상위 테이블에 `user_id` | "데이터는 계정마다 나뉜다" (요구사항 §5.6). 조회·권한·탈퇴 삭제를 한 열로 처리 |
-| 2 | PK는 `uuid`, 시간은 `timestamptz`, 달은 `date`(그달 1일) | 프로토타입의 `'p'+6자`·로컬 문자열 대신. 표시는 사용자 시간대로 바꾼다 |
+| 2 | PK는 `uuid`, 시각은 `timestamptz`, 날짜·달은 `date`(달은 그달 1일). **"하루"는 모두 한국 시간(Asia/Seoul)** | 사용자 대부분이 국내라 시간대를 사용자마다 두지 않는다. 오늘의 질문·잔디·D-day의 날짜는 한국 날짜다. 해외 사용자가 생기면 `users.timezone` 한 열로 넓힌다 |
 | 3 | 휴지통은 **소프트 삭제** (`deleted_at` + `trash_id`) | 프로토타입은 행을 JSON으로 복사해 옮기지만, DB에서는 같은 행에 표시만 하고 묶음(`trash_item`)으로 함께 되살린다 |
 | 4 | 카드는 `version` 열로 낙관적 잠금 | 프로토타입 `rev`. 대화방 「되돌리기」·「바꾸기 전에 묻기」가 "그사이 바뀌었으면 반영하지 않는다"를 이 값으로 판단 |
 | 5 | **그때의 모습**은 `jsonb` 스냅샷 | 되돌리기 전 카드, 제안의 앞뒤, 이력서 버전, 카드 칩 제목처럼 원본이 바뀌거나 사라져도 남아야 하는 것 |
@@ -19,7 +23,9 @@
 
 ```mermaid
 erDiagram
-    users ||--|| user_settings : has
+    users ||--o{ auth_sessions : "logs in"
+    users ||--o{ push_tokens : receives
+    users ||--o{ user_consents : agrees
     users ||--o| github_connections : connects
     users ||--o{ projects : owns
     users ||--o{ applications : owns
@@ -30,8 +36,6 @@ erDiagram
     projects ||--o{ project_repos : links
     projects ||--o{ experience_cards : contains
     projects ||--|{ chat_rooms : contains
-    projects ||--o{ user_project_prefs : folded
-    users ||--o{ user_project_prefs : remembers
     projects ||--o{ trash_items : "bundle of"
 
     experience_cards ||--o{ card_competencies : tagged
@@ -75,37 +79,76 @@ erDiagram
 
 표기: **PK** 기본키, **FK** 외래키, `?` 비어도 됨, ⟂ 소프트 삭제 열(`deleted_at timestamptz?`, `trash_id uuid? FK→trash_items`) 있음.
 
-### 2.1 계정·설정
+### 2.1 계정·설정 ✅
+
+로그인은 **카카오 로그인 하나**다. 비밀번호·이메일 인증·비밀번호 재설정은 없다. GitHub는 로그인 수단이 아니라 **레포 연결 전용**이다 (§2.2 `github_connections`).
 
 #### `users` — 계정
 | 열 | 형 | 설명 |
 |---|---|---|
 | id | uuid **PK** | |
-| email | citext | 소문자로 정규화. **UNIQUE (email) WHERE NOT is_demo** — 방문자마다 복사한 예시 계정은 같은 주소를 쓴다 |
-| name | varchar(50) | 프로필 이름. 프로토타입은 `account.name`·`user.name`·`resume.profile.name` 셋에 나눠 있다 → 계정 이름은 여기 하나, 이력서 프로필은 따로(§2.6) |
-| password_hash | text? | 소셜 로그인이면 비어 있음 (열린 질문 §9) |
-| target_job | varchar(30)? | 목표 직무 (온보딩 1단계) |
-| onboarded_at | timestamptz? | 비어 있으면 `#/onboarding`으로 보낸다 |
-| is_demo | boolean | 예시 계정 |
+| kakao_id | bigint **NOT NULL UNIQUE** | 카카오 회원번호. 계정을 찾는 유일한 열. 개발용 계정은 **음수**(실제 회원번호는 양수라 겹치지 않는다) |
+| email | citext? | 카카오 **선택 동의**로 받는다. 거부하면 비어 있다. **유일 제약 없음** — 계정 식별에 쓰지 않는다. 이메일로만 할 수 있는 기능은 만들지 않는다 |
+| name | varchar(50) | 처음엔 카카오 닉네임, 설정에서 바꿀 수 있다. 이력서에 찍히는 이름은 `resumes`에 따로 있다 |
+| target_job | varchar(30)? | 목표 직무, **자유 입력**. 온보딩 1단계(건너뛸 수 있음)·설정에서 바꾼다. AI 질문의 맥락으로 쓴다 |
+| card_perm | enum(`auto`,`ask`) default `auto` | 「카드 바꾸기 전에 묻기」 토글. 계정마다, 기본 꺼짐. 「항상 허용」은 `auto`로 |
+| onboarded_at | timestamptz? | 비어 있으면 온보딩으로 보낸다 |
 | created_at / updated_at | timestamptz | |
 
-탈퇴: 비밀번호 확인 후 `users` 삭제 → 아래 모든 테이블 `ON DELETE CASCADE`.
+- **설정 테이블을 따로 두지 않는다.** 계정마다 저장할 설정이 `card_perm` 하나라 `users`의 열로 둔다. 서너 개로 늘면 그때 `user_settings`로 뺀다.
+- **예시 계정·예시 프로젝트는 없다.** 프로토타입의 예시 계정(김준호)이 하던 일은 개발용 계정(아래 운영 규칙)이 맡는다. 온보딩은 "목표 직무 → 첫 프로젝트"로 바로 시작한다.
+- 로그인 수단이 하나뿐이라 `user_identities` 같은 테이블은 두지 않는다. 구글·애플 로그인을 붙이게 되면 그때 `kakao_id`를 그 테이블로 옮긴다.
 
-#### `user_settings` — 계정마다 하나 (1:1)
+**탈퇴** — 카카오 재인증 → 확인 문구 → **즉시 완전 삭제**. `users` 행을 지우면 모든 테이블이 `ON DELETE CASCADE`로 함께 지워진다. 같은 요청에서 카카오 **연결 끊기(unlink) API**를 호출한다(다시 가입하면 동의 화면이 새로 뜨도록). 유예 기간은 없다.
+
+#### `auth_sessions` — 로그인 유지 (계정 1 : N)
 | 열 | 형 | 설명 |
 |---|---|---|
-| user_id | uuid **PK FK→users** | |
-| card_perm | enum(`auto`,`ask`) default `auto` | 「카드 바꾸기 전에 묻기」 토글. 「항상 허용」은 `auto`로 |
-| timezone | varchar(40) default `Asia/Seoul` | 오늘의 질문 날짜·잔디의 "하루" 기준. 프로토타입은 브라우저 로컬 시간 |
+| id | uuid **PK** | |
+| user_id | uuid FK→users CASCADE | 탈퇴하면 모든 세션도 사라진다 |
+| token_hash | bytea **UNIQUE** | 무작위 토큰의 해시. 원문은 저장하지 않는다 |
+| client | enum(`web`,`ios`,`android`) | 만료 정책을 나누기 위해 |
+| created_at / last_used_at | timestamptz | |
+| expires_at | timestamptz | 쓰지 않은 채로 **웹 30일, 앱 90일**이 지나면 만료. 쓸 때마다 연장 |
 
-#### `user_project_prefs` — 프로젝트별 화면 기억
+- 웹은 토큰을 쿠키로, 앱은 기기 보안 저장소(Keychain·Keystore)에 두고 `Authorization` 헤더로 보낸다. 서버에서는 같은 행이다.
+- 로그아웃 = 그 행 삭제. 「모든 기기에서 로그아웃」 = 그 계정의 행 모두 삭제.
+- **기기 목록 화면은 만들지 않는다** → `user_agent`·`ip`를 저장하지 않는다.
+
+#### `push_tokens` — 앱 푸시를 받을 기기 (계정 1 : N)
 | 열 | 형 | 설명 |
 |---|---|---|
-| user_id, project_id | **PK** (FK) | |
-| timeline_folded | boolean | 타임라인 "접은 상태는 계정마다 기억" (§6) |
-| chat_tree_folded | boolean | 대화방 목록 접힘 (프로토타입 `rewrite-chat-fold`) |
+| id | uuid **PK** | |
+| user_id | uuid FK→users CASCADE | |
+| platform | enum(`ios`,`android`) | |
+| token | text **UNIQUE** | FCM/APNs 토큰. 같은 기기에 다른 계정으로 로그인하면 행을 그 계정으로 옮긴다 |
+| created_at / last_seen_at | timestamptz | 오래 쓰지 않은 토큰 정리용 |
 
-> 패널 너비 같은 순수 UI 값은 서버에 두지 않는다.
+- 로그아웃하면 그 기기의 토큰을 지운다.
+- 마케팅은 **앱 푸시로만** 보낸다. 발송 기록은 운영·분석 영역이라 여기 두지 않는다.
+
+#### `user_consents` — 약관·수신 동의 이력 (덧붙이기만)
+| 열 | 형 | 설명 |
+|---|---|---|
+| id | bigint **PK** | |
+| user_id | uuid FK→users CASCADE | |
+| kind | enum(`terms`,`privacy`,`marketing`) | 이용약관(필수) · 개인정보 수집·이용(필수) · 마케팅 수신(선택) |
+| version | varchar(20) | 약관 버전 (예: `2026-12-01`) |
+| agreed | boolean | 동의 `true` / 철회 `false` |
+| created_at | timestamptz | |
+
+- 동의·철회할 때마다 **행을 더하고 고치지 않는다**. 지금 상태는 kind마다 가장 최근 행. 인덱스 `(user_id, kind, created_at desc)`.
+- 약관 버전이 바뀌면 최신 버전에 동의한 행이 없는 사용자에게 다시 동의를 받는다.
+- 설정에 **마케팅 수신 토글**을 둔다. 동의한 지 2년이 지난 사용자에게 수신 동의 여부를 알린다(정보통신망법) — 가장 최근 `marketing` 행으로 대상 선정.
+- 광고 푸시는 **08–21시(한국 시간)에만** 보낸다. 야간 수신 동의는 받지 않는다.
+
+#### 서버에 두지 않는 것
+- **화면 접힘 상태**(타임라인 프로젝트 접기, 채팅 목록 프로젝트 접기)와 패널 너비 — **기기마다** 기억한다(웹 localStorage, 앱 로컬 저장소). 요구사항 §6의 "계정마다 기억"은 "기기마다 기억"으로 고친다.
+
+#### 운영 규칙 — 개발용 계정
+- 시드 스크립트가 개발용 계정(데이터가 꽉 찬 계정, 빈 계정, GitHub 연결 계정 등)을 만든다. `kakao_id`는 음수.
+- 개발용 로그인 API(`POST /dev/login`)는 **로컬·스테이징에서만** 켠다. 운영에서는 라우트를 등록하지 않는다. 웹 로그인 화면과 앱 디버그 빌드에만 버튼을 보인다.
+- 자동 테스트는 `auth_sessions` 행을 직접 만들어 쓴다.
 
 ### 2.2 프로젝트·GitHub
 
@@ -144,17 +187,21 @@ erDiagram
 - 휴지통에 있는 프로젝트의 연결 행도 유일 제약에 걸린다. 다른 프로젝트에 연결하면 **휴지통 프로젝트의 행도 옮긴다** → 그 프로젝트를 되살리면 그 레포는 빠져 있다 (프로토타입과 같은 결과).
 - 「GitHub에서 가져오기」에서 "이미 연결된 프로젝트"를 찾을 때는 `projects.deleted_at IS NULL`과 조인한다. 휴지통 프로젝트를 돌려주지 않는다.
 
-#### `github_connections` — 계정의 GitHub (1:0..1)
+#### `github_connections` — 계정의 GitHub 레포 연결 (1:0..1)
+로그인과 무관하게 **GitHub OAuth로 권한만 받는다**. 프로토타입의 "주소만 넣어 공개 API로 불러오기"는 없어진다.
+
 | 열 | 형 | 설명 |
 |---|---|---|
-| user_id | uuid **PK FK** | |
-| login | varchar | GitHub 주소 하나로 연결 |
-| account_type | enum(`user`,`org`) | 주소가 조직이면 커밋·PR을 작성자로 거르지 않는다 |
-| name, url | | |
-| source | enum(`github`,`sample`) | `sample` = 예시 계정 `example` |
-| access_token_enc | bytea? | OAuth를 쓰게 되면 (열린 질문). 프로토타입은 토큰 없이 공개 API |
+| user_id | uuid **PK FK→users CASCADE** | |
+| github_id | bigint | GitHub 숫자 id (아이디는 바뀔 수 있어서). 일반 인덱스 — **다른 Rewrite 계정이 같은 GitHub를 연결해도 막지 않는다** |
+| login | varchar | 현재 GitHub 아이디. 연결·갱신 때마다 고친다 |
+| access_token_enc / refresh_token_enc | bytea | 암호화한 OAuth 토큰 |
+| token_expires_at | timestamptz? | |
+| scopes | text[] | 받은 권한 (비공개 레포를 읽을 수 있는지 판단) |
 | directory | jsonb | 내 레포·소속 조직·기여한 레포 목록 캐시 `owners[{login,type,name,source?(contributed),projects[],repos[{owner,name,url,description,language,pushed_at,fork}]}]`, `warnings[]` |
 | fetched_at | timestamptz | |
+
+- 연결을 끊으면 이 행(토큰·캐시)만 지운다. 프로젝트의 레포 연결(`project_repos`)과 카드는 남는다.
 
 > 레포 목록은 GitHub에서 언제든 다시 불러오는 **캐시**라 정규화하지 않는다. 실제 연결은 `project_repos`.
 
@@ -286,7 +333,7 @@ erDiagram
 | status | enum(`wait`,`ok`,`no`,`fail`) | 반영 / 거절(말은 카드에 담지 않음) / 실패(그사이 카드가 바뀌었거나 휴지통) |
 | decided_at | timestamptz? | |
 
-- 「항상 허용」 = `status='ok'` + `user_settings.card_perm='auto'`를 한 트랜잭션에서.
+- 「항상 허용」 = `status='ok'` + `users.card_perm='auto'`를 한 트랜잭션에서.
 - 반영(`update`)할 때도 지금 카드의 **회고와, 사용자가 고친 이력서 한 줄(`resume_line_edited`)은 그대로 둔다**. 이 둘은 `version`을 올리지 않으므로, 허락을 기다리는 사이 고친 값이 제안의 `after`로 덮이지 않게 하려는 것이다.
 
 #### `github_runs` — 레포 분석 작업 (메시지 1:0..1)
@@ -301,7 +348,6 @@ erDiagram
 | status | enum(`connect`,`running`,`error`,`ready`,`empty`,`done`) | 「멈춤」은 `running`인데 작업이 살아 있지 않을 때 (계산) |
 | step | smallint | 0–4: 레포 정보 → 커밋·PR → 파일 구조 → 코드 → 경험 카드로 정리 |
 | error | text? | |
-| source | enum(`github`,`sample`) | |
 | started_at / finished_at | timestamptz | |
 
 #### `github_run_drafts` — STAR 초안
@@ -510,15 +556,15 @@ erDiagram
 | 7 | 지원 기업별 '제출용 이력서' (열린 질문) | 생기면 `resume_versions`에 `application_id?`를 더하는 방식이 가장 가벼움 |
 | 8 | 잔디를 계산 vs 원장 | 원장(`activity_logs`) 권장 |
 | 9 | 면접 질문 역량도 최대 3개인가 | 프로토타입은 질문에서 자동으로 뽑을 때만 3개로 자른다. 자소서와 맞춰 DB에서도 3개로 |
-| 10 | 예시 계정: 공용 읽기 전용 vs 방문자마다 복사 | 방문자마다 시드 복사 (지우기·되돌리기를 체험해야 하므로). 이메일 유일 제약은 예시 계정을 뺀다 |
+| 10 | ~~예시 계정~~ | 해결(§2.1): 예시 계정·예시 프로젝트 없음. 개발은 시드 + 개발용 로그인 |
 | 12 | GitHub 키를 가진 카드가 휴지통의 **프로젝트 묶음** 안에 있을 때 다시 분석하면 | 새로 만들지 않고 알린다 (프로토타입은 새로 만든다) |
-| 11 | 오늘의 질문 생성: 조회 때 vs 배치 | 조회 때 만들고 UNIQUE로 중복 방지 (시간대가 사용자마다 달라서) |
+| 11 | 오늘의 질문 생성: 조회 때 vs 배치 | 조회 때 만들고 UNIQUE로 중복 방지. 날짜는 한국 날짜 |
 
 ## 6. 프로토타입 → 테이블 대응
 
 | 프로토타입 (`rewrite-proto-v14`) | 테이블 |
 |---|---|
-| `rewrite-accounts[]`, `state.user` | `users`, `user_settings` |
+| `rewrite-accounts[]`, `state.user` | `users` (+ `auth_sessions`, `push_tokens`, `user_consents` 새로 생김) |
 | `projects[]` / `.repos[]` | `projects` / `project_repos` |
 | `experiences[]` | `experience_cards` |
 | `.keywords[]` | `card_competencies` |
@@ -533,5 +579,5 @@ erDiagram
 | `applications[]` / `.essays[]` / `.interview[]` | `applications` / `essay_questions` (+`_cards`, `_competencies`) / `interview_questions` |
 | `resume.{profile,entries,bullets,skills,versions}` (`bullet.edited`은 없앰) | `resumes`, `resume_entries`, `resume_bullets`, `resume_skills`, `resume_versions` |
 | `trash[]` | `trash_items` + 각 행의 `deleted_at`·`trash_id` |
-| `rewrite-tl-fold`, `rewrite-chat-fold` | `user_project_prefs` |
+| `rewrite-tl-fold`, `rewrite-chat-fold` | 저장하지 않음 (기기마다 기억) |
 | `seeded`, 패널 너비, 입력 중 글 | 저장하지 않음 |
