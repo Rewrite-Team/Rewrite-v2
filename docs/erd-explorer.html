@@ -1,0 +1,396 @@
+<title>Rewrite ERD 탐색기</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* 레이아웃: 위에 3줄 요약 → 왼쪽 관계도(가로 스크롤) + 오른쪽 설명 패널. 좁으면 세로로 쌓는다 */
+:root{
+  --bg:#ffffff; --surface:#f7f7f8; --surface-2:#efeff1; --line:#e6e6e9; --line-strong:#c9c9cf;
+  --fg:#1c1c1e; --fg-2:#4a4a50; --fg-3:#6a6a72;
+  --accent:#ff8834; --accent-ink:#b4540f; --accent-soft:#fff2e8; --accent-tint:#ffe1ca;
+  --gone:#d64545; --gone-soft:#fde8e8; --keep:#2f8a57; --keep-soft:#e3f4ea; --clear:#8a6d00; --clear-soft:#fbf3d0;
+  --d-account:#6a6a72; --d-project:#e56f1b; --d-card:#c2410c; --d-chat:#2563eb; --d-apply:#7c3aed; --d-resume:#0f766e; --d-system:#8e8e95;
+  --font-body:"IBM Plex Sans KR",system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#161618; --surface:#1f1f22; --surface-2:#2a2a2e; --line:#323236; --line-strong:#4a4a50;
+  --fg:#f1f1f3; --fg-2:#c4c4ca; --fg-3:#9a9aa2;
+  --accent:#ffa05b; --accent-ink:#ffb882; --accent-soft:#2e1d10; --accent-tint:#4a2b12;
+  --gone:#f07a7a; --gone-soft:#3a1c1c; --keep:#6fcf97; --keep-soft:#16301f; --clear:#e6c85a; --clear-soft:#332b0e;
+  --d-account:#a8a8b0; --d-project:#ffa05b; --d-card:#fb8c5a; --d-chat:#7aa7ff; --d-apply:#b794f6; --d-resume:#4fd1c5; --d-system:#8e8e95;
+  color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#161618; --surface:#1f1f22; --surface-2:#2a2a2e; --line:#323236; --line-strong:#4a4a50;
+  --fg:#f1f1f3; --fg-2:#c4c4ca; --fg-3:#9a9aa2;
+  --accent:#ffa05b; --accent-ink:#ffb882; --accent-soft:#2e1d10; --accent-tint:#4a2b12;
+  --gone:#f07a7a; --gone-soft:#3a1c1c; --keep:#6fcf97; --keep-soft:#16301f; --clear:#e6c85a; --clear-soft:#332b0e;
+  --d-account:#a8a8b0; --d-project:#ffa05b; --d-card:#fb8c5a; --d-chat:#7aa7ff; --d-apply:#b794f6; --d-resume:#4fd1c5; --d-system:#8e8e95;
+  color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:15px;line-height:1.6;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 48px}
+.wrap{max-width:1400px;margin:0 auto;display:flex;flex-direction:column;gap:22px}
+h1{font-size:26px;line-height:1.3;margin:0;text-wrap:balance;letter-spacing:-.01em}
+h2{font-size:17px;margin:0;text-wrap:balance}
+.lead{color:var(--fg-2);margin:6px 0 0;max-width:68ch}
+code,.mono{font-family:var(--font-mono);font-size:.88em}
+.story{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.story div{background:var(--surface);border-radius:10px;padding:14px 16px;min-width:0}
+.story b{display:block;font-size:13px;color:var(--accent-ink);letter-spacing:.02em;margin-bottom:2px}
+.story p{margin:0;color:var(--fg-2);font-size:14px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:transparent;color:var(--fg-2);padding:7px 14px;font:inherit;font-size:14px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--accent);color:#fff;font-weight:600}
+.chip{border:1px solid var(--line);background:var(--bg);color:var(--fg-2);border-radius:999px;padding:4px 11px;font:inherit;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.chip i{width:9px;height:9px;border-radius:50%;display:inline-block}
+.chip[aria-pressed="true"]{border-color:var(--fg-3);color:var(--fg);background:var(--surface-2)}
+.chip.act{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-ink)}
+button:focus-visible,.node:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+label.tog{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--fg-2);cursor:pointer}
+.main{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:18px;align-items:start}
+.canvas{border:1px solid var(--line);border-radius:12px;overflow:auto;background:var(--surface);max-height:860px}
+svg{display:block}
+.node rect{fill:var(--bg);stroke:var(--line-strong);stroke-width:1}
+.node text{font-family:var(--font-mono);font-size:12px;fill:var(--fg)}
+.node .ko{font-family:var(--font-body);font-size:11px;fill:var(--fg-3)}
+.node .tab{stroke:none}
+.node{cursor:pointer;transition:opacity .15s}
+.node:hover rect.box{stroke:var(--fg-3)}
+.node.sel rect.box{stroke:var(--accent);stroke-width:2.5}
+.node.dim{opacity:.22}
+.node.gone rect.box{fill:var(--gone-soft);stroke:var(--gone);stroke-width:2}
+.node.keep rect.box{fill:var(--keep-soft);stroke:var(--keep);stroke-width:2}
+.node.clear rect.box{fill:var(--clear-soft);stroke:var(--clear);stroke-width:2}
+.node.root rect.box{stroke-width:3.5}
+.edge{fill:none;stroke:var(--line-strong);stroke-width:1.3;transition:opacity .15s}
+.edge.weak{stroke-dasharray:4 4}
+.edge.hot{stroke:var(--accent);stroke-width:2.2}
+.edge.dim{opacity:.12}
+.glabel{font-family:var(--font-body);font-size:12px;font-weight:600;letter-spacing:.04em}
+.elabel{font-family:var(--font-body);font-size:10.5px;fill:var(--accent-ink);paint-order:stroke;stroke:var(--surface);stroke-width:4px}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px;color:var(--fg-3);padding:10px 14px;border-top:1px solid var(--line);background:var(--bg)}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend svg{display:inline}
+.panel{border:1px solid var(--line);border-radius:12px;padding:18px 18px 20px;display:flex;flex-direction:column;gap:14px;min-width:0;position:sticky;top:max(12px,env(safe-area-inset-top,0px));max-height:calc(100vh - 24px);overflow:auto}
+.ptitle{display:flex;flex-direction:column;gap:2px}
+.ptitle .mono{color:var(--fg-3);font-size:13px}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:var(--surface-2);color:var(--fg-2);width:max-content}
+.panel p{margin:0;color:var(--fg-2)}
+.why{background:var(--accent-soft);border-radius:8px;padding:10px 12px;font-size:14px;color:var(--fg)}
+.why b{color:var(--accent-ink)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th{text-align:left;font-weight:600;color:var(--fg-3);font-size:12px;letter-spacing:.03em;padding:4px 6px;border-bottom:1px solid var(--line)}
+td{padding:6px;border-bottom:1px solid var(--line);vertical-align:top}
+td.c{font-family:var(--font-mono);font-size:12px;white-space:nowrap}
+td.n{color:var(--fg-2)}
+.k{font-family:var(--font-mono);font-size:10px;font-weight:600;padding:0 4px;border-radius:3px;margin-left:4px}
+.k.pk{background:var(--accent-tint);color:var(--accent-ink)}
+.k.fk{background:var(--surface-2);color:var(--fg-2)}
+.rels{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+.rels button{all:unset;cursor:pointer;display:flex;gap:8px;align-items:baseline;font-size:13.5px;padding:6px 8px;border-radius:6px;width:100%;box-sizing:border-box}
+.rels button:hover,.rels button:focus-visible{background:var(--surface-2)}
+.rels .card{font-family:var(--font-mono);font-size:11.5px;color:var(--accent-ink);min-width:56px}
+.sub{font-size:12px;font-weight:600;color:var(--fg-3);letter-spacing:.05em;margin:0}
+.res{display:flex;flex-direction:column;gap:10px}
+.res div{border-radius:8px;padding:10px 12px}
+.res h3{margin:0 0 4px;font-size:13px}
+.res ul{margin:0;padding-left:18px;font-size:13.5px;color:var(--fg)}
+.r-gone{background:var(--gone-soft)} .r-gone h3{color:var(--gone)}
+.r-keep{background:var(--keep-soft)} .r-keep h3{color:var(--keep)}
+.r-clear{background:var(--clear-soft)} .r-clear h3{color:var(--clear)}
+.empty{color:var(--fg-3);font-size:14px}
+@media (max-width:980px){.main{grid-template-columns:minmax(0,1fr)}.panel{position:static;max-height:none}}
+@media (max-width:640px){.story{grid-template-columns:minmax(0,1fr)}h1{font-size:22px}}
+@media (prefers-reduced-motion:reduce){.node,.edge{transition:none}}
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Rewrite ERD 탐색기</h1>
+    <p class="lead"><code>docs/erd.md</code>의 테이블 31개를 한 장에 그렸어요. 테이블을 누르면 무엇을 담는지, 왜 그렇게 만들었는지, 어디와 이어지는지가 오른쪽에 나와요. 「지우면 어떻게 되나」에서는 무언가를 지웠을 때 같이 사라지는 것과 남는 것을 색으로 보여 줘요.</p>
+  </header>
+
+  <section class="story" aria-label="세 줄 요약">
+    <div><b>1 · 모든 것은 계정 아래</b><p>모든 테이블이 <code>user_id</code>를 가져요. 탈퇴하면 계정 하나만 지워도 전부 함께 지워져요.</p></div>
+    <div><b>2 · 프로젝트가 묶음 단위</b><p>프로젝트 안에 GitHub 레포, 대화방, 경험 카드가 들어가요. 카드는 꼭 한 프로젝트에 속해요.</p></div>
+    <div><b>3 · 카드가 중심, 나머지는 꺼내 쓰기</b><p>경험 카드를 자소서·면접 질문·이력서 줄이 가져다 써요. 대화방과 카드는 서로 묶이지 않아요.</p></div>
+  </section>
+
+  <div class="bar">
+    <div class="seg" role="group" aria-label="보기">
+      <button id="m-explore" aria-pressed="true">구조 보기</button>
+      <button id="m-delete" aria-pressed="false">지우면 어떻게 되나</button>
+    </div>
+    <label class="tog"><input type="checkbox" id="core-only"> 핵심 테이블만 (연결표·근거·로그 숨기기)</label>
+  </div>
+  <div class="bar" id="filters" aria-label="영역"></div>
+  <div class="bar" id="scenarios" hidden aria-label="지우기 상황"></div>
+
+  <div class="main">
+    <div>
+      <div class="canvas"><svg id="erd" width="1160" height="820" viewBox="0 0 1160 820" role="img" aria-label="ERD 관계도"></svg></div>
+      <div class="legend">
+        <span><svg width="34" height="8"><line x1="0" y1="4" x2="34" y2="4" stroke="currentColor" stroke-width="1.5"/></svg>외래키 (부모가 지워지면 같이 처리)</span>
+        <span><svg width="34" height="8"><line x1="0" y1="4" x2="34" y2="4" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 4"/></svg>약한 참조 (비워지거나 스냅샷으로 남음)</span>
+        <span id="lg-del" hidden><b style="color:var(--gone)">■</b> 같이 사라짐 &nbsp;<b style="color:var(--clear)">■</b> 연결만 비워짐 &nbsp;<b style="color:var(--keep)">■</b> 그대로 남음</span>
+      </div>
+    </div>
+    <aside class="panel" id="panel" aria-live="polite"></aside>
+  </div>
+</div>
+
+<script>
+const DOMAINS={
+  account:{name:"계정·설정",c:"--d-account"},
+  project:{name:"프로젝트·GitHub",c:"--d-project"},
+  card:{name:"경험 카드",c:"--d-card"},
+  chat:{name:"대화방·AI",c:"--d-chat"},
+  apply:{name:"지원 기업",c:"--d-apply"},
+  resume:{name:"마스터 이력서",c:"--d-resume"},
+  system:{name:"휴지통·기록",c:"--d-system"}
+};
+// [id, 한국어 이름, 영역, x, y, 핵심 여부]
+const T={};
+function t(id,ko,d,x,y,core,desc,why,cols){T[id]={id,ko,d,x,y,core,desc,why,cols}}
+t("users","계정","account",20,330,1,"로그인하는 사람 한 명. 모든 데이터의 꼭대기예요.","탈퇴할 때 이 행만 지우면 아래 모든 테이블이 CASCADE로 함께 지워져요. 예시 계정은 방문자마다 복사하므로 이메일 유일 제약에서 빠져요.",
+ [["id","uuid","","pk"],["email","citext","소문자로 저장. 예시 계정을 뺀 나머지에서 유일"],["name","varchar","계정 이름"],["password_hash","text?","소셜 로그인이면 비어 있음"],["target_job","varchar?","목표 직무 (온보딩)"],["onboarded_at","timestamptz?","비어 있으면 온보딩으로 보냄"],["is_demo","boolean","예시 계정"]]);
+t("user_settings","계정 설정","account",20,420,1,"계정마다 한 줄. 「카드 바꾸기 전에 묻기」와 시간대를 담아요.","시간대가 있어야 '오늘'이 언제인지 정할 수 있어요. 오늘의 질문과 잔디가 사용자의 하루를 기준으로 움직여요.",
+ [["user_id","uuid","계정과 1:1","pk"],["card_perm","enum","auto / ask. 기본 auto(꺼짐)"],["timezone","varchar","기본 Asia/Seoul"]]);
+t("user_project_prefs","화면 기억","account",20,490,0,"프로젝트마다 접어 둔 상태를 계정별로 기억해요.","요구사항이 '접은 상태는 계정마다 기억'이라고 해서 서버에 둬요. 패널 너비 같은 순수 UI 값은 두지 않아요.",
+ [["user_id + project_id","uuid","","pk"],["timeline_folded","boolean","타임라인에서 접힘"],["chat_tree_folded","boolean","대화방 목록에서 접힘"]]);
+t("github_connections","GitHub 연결","account",20,560,1,"계정에 붙은 GitHub 계정 하나와, 거기서 불러온 레포 목록 캐시.","레포 목록은 언제든 GitHub에서 다시 불러오는 캐시라 JSON 한 칸에 둬요. 실제로 프로젝트에 연결된 레포는 project_repos에 따로 있어요.",
+ [["user_id","uuid","계정과 1:0..1","pk"],["login","varchar","GitHub 주소 하나로 연결"],["account_type","enum","user / org"],["source","enum","github / sample"],["access_token_enc","bytea?","OAuth를 쓰게 되면"],["directory","jsonb","내 레포·조직·기여 레포 캐시"],["fetched_at","timestamptz",""]]);
+t("projects","프로젝트","project",250,330,1,"해커톤, 팀과제, 알바, 스터디… 무엇이든 하나의 프로젝트예요. 대화방과 카드를 묶어요.","유형 열이 없어요. 요구사항이 '유형 구분 없음'이라서요. 프로젝트를 만들면 같은 트랜잭션에서 오늘의 질문 방도 만들어요.",
+ [["id","uuid","","pk"],["user_id","uuid","","fk"],["title","varchar","레포로 만들면 레포 이름"],["summary · role","text","역할 예: 백엔드, 4인 팀"],["period_start / end","date?","달 단위. 진행 중이면 끝이 비어 있음"],["status","enum","ongoing / done"],["deleted_at · trash_id","","휴지통 표시"]]);
+t("project_repos","연결된 레포","project",250,230,1,"프로젝트에 연결한 GitHub 레포. 한 프로젝트에 여러 개를 둘 수 있어요.","한 레포는 한 계정 안에서 한 프로젝트에만 연결돼요 (user_id + owner + name 유일). 연결을 풀어도 카드는 남도록, 카드는 이 테이블을 FK로 가리키지 않아요.",
+ [["id","uuid","","pk"],["project_id","uuid","CASCADE","fk"],["owner / name","varchar","대소문자 무시하고 유일"],["branch","varchar","기본 main"],["analyzed_at","timestamptz?","마지막 분석"],["commit_count · pr_count","int?","분석 때 센 값"]]);
+t("experience_cards","경험 카드","card",490,330,1,"에피소드 하나를 STAR로 정리한 것. 서비스의 중심이에요.","version 열이 핵심이에요. 「되돌리기」와 「바꾸기 전에 묻기」는 '그사이 카드가 바뀌었나'를 이 숫자로 판단해요. 회고는 AI가 절대 고치지 않아요.",
+ [["id","uuid","","pk"],["project_id","uuid","필수. 꼭 한 프로젝트에 속함","fk"],["title","varchar","기본 '제목 없는 카드'"],["star_situation · task · action · result","text","STAR 네 칸. 빈칸은 빈칸 그대로"],["summary","text","한 줄 요약"],["resume_line","text","이력서 한 줄. 이력서와 공유하는 원본"],["resume_line_ai · _edited","","AI 문장 보관 / 사용자가 고침"],["retrospect","text","회고. 사용자만 씀"],["source","enum","chat / github / manual"],["title_locked · ai_managed","boolean","AI가 제목·요약을 다시 써도 되는지"],["version","int","고칠 때마다 +1 (낙관적 잠금)"],["deleted_at · trash_id","","휴지통 표시"]]);
+t("competencies","역량 12개","card",740,470,1,"문제 해결력, 협업능력 등 정해진 12개. 사용자도 AI도 새로 만들 수 없어요.","고정 목록이라 조회 테이블로 둬요. 카드, 자소서 문항, 면접 질문이 모두 같은 목록을 써요.",
+ [["id","smallint","1–12, 표시 순서","pk"],["name","varchar","문제 해결력 · 분석적 사고 · 창의력 · 기획력 · 커뮤니케이션 · 의사결정 능력 · 리더십 · 추진력 · 실행력 · 도전정신 · 학습능력 · 협업능력"],["description","text",""],["hints","text[]","AI 분류용 단서"]]);
+t("card_competencies","카드–역량","card",740,400,0,"카드 하나에 역량을 0–3개 붙이는 연결표.","제목만 있는 새 카드도 있어서 최소 개수는 강제하지 않고, 최대 3개만 막아요.",
+ [["card_id","uuid","CASCADE","pk"],["competency_id","smallint","","pk"]]);
+t("card_source_keys","중복 방지 키","card",490,410,0,"GitHub 초안마다 붙는 키. 같은 초안으로 카드를 두 번 만들지 않게 해요.","키를 가진 카드가 휴지통에 있으면 새로 만들지 않고 그 카드를 되살려요. 소프트 삭제라 행이 남아 있어서 유일 제약이 그대로 작동해요.",
+ [["card_id","uuid","CASCADE","fk"],["user_id","uuid","","fk"],["draft_key","varchar","gh:owner/name:규칙. 계정 안에서 유일"]]);
+t("evidence_commits","근거: 커밋","card",490,480,0,"카드의 근거가 된 커밋.","카드 화면에서는 접혀 있지만, 다른 카드와 같은 이야기인지 대조하려면 행으로 두는 편이 나아요.",
+ [["card_id","uuid","CASCADE","fk"],["sha · message","",""],["committed_at · url","",""]]);
+t("evidence_prs","근거: PR","card",490,540,0,"카드의 근거가 된 PR.","날짜는 병합 → 닫힘 → 연 날 순서로 있는 값을 써요.",
+ [["card_id","uuid","CASCADE","fk"],["number · title","",""],["state","enum","merged / closed / open"],["pr_date · url","",""]]);
+t("evidence_files","근거: 코드","card",740,540,0,"카드의 근거가 된 코드 구간.","코드 원문을 저장할지는 아직 열린 질문이라 code 열은 비워 둘 수 있어요. 비우면 url로 그때 불러와요.",
+ [["card_id","uuid","CASCADE","fk"],["path · line_start · line_end","",""],["highlight_lines","int[]",""],["code","text?","원문 (선택)"]]);
+t("chat_rooms","대화방","chat",490,110,1,"프로젝트 안에서 AI와 이야기하는 방. 한 프로젝트에 여러 개를 둬요.","카드에 묶이지 않아요. 한 방에서 여러 카드를 채울 수 있어요. 「되돌리기」는 방마다 마지막 한 번만 기억해서 이력 테이블 없이 열 세 개로 충분해요. 오늘의 질문 방은 프로젝트마다 하나(부분 유일 인덱스).",
+ [["id","uuid","","pk"],["project_id","uuid","필수, CASCADE","fk"],["title · title_locked","","사용자가 정한 이름"],["is_daily","boolean","오늘의 질문 방"],["focus_card_id","uuid?","오른쪽 패널에서 펼친 카드","fk"],["last_change_card_id · _before · _version","","되돌리기용: 대상, 바뀌기 전 모습, 바꾼 직후 버전"],["last_message_at","timestamptz?","목록 정렬"],["deleted_at · trash_id","","휴지통 표시"]]);
+t("chat_messages","메시지","chat",490,40,1,"대화방 안의 말 하나. AI 답에는 카드 칩, GitHub 버튼, 분석, 묻기가 붙을 수 있어요.","카드 칩(touch)은 그때의 카드 제목을 스냅샷으로 들고 있어요. 그래서 카드가 완전히 지워져도 「지워진 카드예요」로 남아요.",
+ [["id","uuid","","pk"],["chat_id","uuid","CASCADE","fk"],["seq","bigint","방 안 순서"],["sender","enum","ai / me"],["body","text",""],["kind","enum","text / link_github / github / confirm"],["card_id","uuid?","이 말이 담긴 카드, 또는 묻는 카드","fk"],["stage","enum?","AI가 물은 STAR 칸"],["feed_state","enum?","fed / command / held"],["touch","jsonb?","카드 칩 {card_id, title, fields}"],["daily_date","date?","오늘의 질문 날짜 (방+날짜 유일)"]]);
+t("card_change_proposals","바꾸기 전 제안","chat",740,40,1,"「카드 바꾸기 전에 묻기」를 켰을 때 AI가 내미는 변경안.","제안할 때의 카드 version을 기억해요. 반영하려는데 그사이 카드가 바뀌었으면 fail로 끝나요.",
+ [["message_id","uuid","confirm 메시지와 1:1","pk"],["op","enum","create / update / delete"],["card_id","uuid","FK 없음"],["base_version","int?","제안할 때 카드 버전"],["before / after","jsonb?","바뀔 칸 앞뒤"],["held_message_ids","uuid[]","허락을 기다리는 내 말"],["status","enum","wait / ok / no / fail"]]);
+t("github_runs","레포 분석 작업","chat",740,110,1,"레포를 읽어 STAR 초안을 만드는 서버 작업.","화면을 떠나도 이어져야 해서 서버 작업으로 뺐어요. 한 번의 분석은 프로젝트에 연결된 레포를 모두 읽어요.",
+ [["id","uuid","","pk"],["project_id","uuid","CASCADE","fk"],["message_id","uuid?","대화방에서 돌렸으면","fk"],["status","enum","connect / running / error / ready / empty / done"],["step","smallint","0–4 진행 단계"],["repo_count · commit_count · pr_count","int?",""]]);
+t("github_run_drafts","STAR 초안","chat",740,170,0,"분석이 만든 초안. 사용자가 고르면 카드가 돼요.","카드가 되기 전까지만 의미가 있어 JSON 한 칸이에요. 만든 카드 id는 FK 없이 들고 있어서, 카드가 지워져도 「지워진 카드예요」를 보여 줄 수 있어요.",
+ [["id","uuid","","pk"],["run_id","uuid","CASCADE","fk"],["draft_key","varchar","중복 방지 키와 같음"],["payload","jsonb","제목·STAR·역량·근거"],["picked","boolean","사용자가 고름"],["made_card_id","uuid?","FK 없음"]]);
+t("applications","지원 기업","apply",960,300,1,"기업 + 직무 한 줄이 지원 하나. 칸반에서 상태를 옮겨요.","기업 테이블은 따로 두지 않아요. 준비도와 D-day는 저장하지 않고 그때 계산해요.",
+ [["id","uuid","","pk"],["user_id","uuid","","fk"],["company · job","varchar",""],["status","enum","preparing / applied / passed / failed"],["board_rank","int","같은 칸 안 순서"],["deadline","date?",""],["posting_url · posting_text","","채용공고"],["deleted_at · trash_id","","휴지통 표시"]]);
+t("essay_questions","자소서 문항","apply",960,390,1,"지원 하나에 여러 문항. 고른 카드로 AI가 초안을 써요.","'다 썼다'는 저장하지 않아요. 본문이 있고, [ ]가 남지 않고, 글자 수 안이면 완료로 계산해요.",
+ [["id","uuid","","pk"],["application_id","uuid","CASCADE","fk"],["question","text",""],["char_limit","int?","기본 800"],["answer","text","본문"],["ai_draft","jsonb?","마지막 AI 초안"],["prev_answer · prev_ai_draft","","한 번 되돌리기"]]);
+t("essay_question_cards","문항–카드","apply",960,460,0,"문항에 고른 경험 카드 1–3장.","카드가 휴지통에 있으면 연결을 남겨 둬요. 완전히 지워지면 CASCADE로 빠져요.",
+ [["question_id","uuid","","pk"],["card_id","uuid","","pk"]]);
+t("essay_question_competencies","문항–역량","apply",960,520,0,"문항의 핵심 역량, 최대 3개.","카드와 같은 12개 목록을 써요.",
+ [["question_id","uuid","","pk"],["competency_id","smallint","","pk"]]);
+t("interview_questions","면접 질문","apply",960,600,1,"지원 하나에 여러 질문. 답할 카드를 하나 고르고, 준비를 마치면 체크해요.","같은 지원 안에서 질문 글은 유일해요. 카드가 완전히 지워지면 card_id만 비워져요.",
+ [["id","uuid","","pk"],["application_id","uuid","CASCADE","fk"],["question","text","지원 안에서 유일"],["source","enum","common / competency / essay / user"],["card_id","uuid?","답에 쓸 카드","fk"],["checked","boolean","준비 끝"]]);
+t("interview_question_competencies","질문–역량","apply",960,670,0,"면접 질문의 역량, 최대 3개.","",
+ [["question_id","uuid","","pk"],["competency_id","smallint","","pk"]]);
+t("resumes","이력서 프로필","resume",250,660,1,"계정마다 하나. 이력서 위쪽에 찍히는 이름·연락처·소개.","계정 이름과 따로 고칠 수 있도록 별도 테이블이에요.",
+ [["user_id","uuid","계정과 1:1","pk"],["name · headline · email · phone","",""],["github_url · blog_url · intro","",""]]);
+t("resume_entries","이력서 항목","resume",490,660,1,"프로젝트·경력·활동·학력·수상 한 칸.","프로젝트·경력·활동은 경험 위키의 프로젝트를 가져와요. 학력·수상만 직접 써요. 한 프로젝트는 한 항목으로만.",
+ [["id","uuid","","pk"],["section","enum","project / career / activity / education / award"],["project_id","uuid?","CASCADE","fk"],["title · org · role","",""],["included · sort","",""]]);
+t("resume_bullets","이력서 줄","resume",740,660,1,"항목 안의 한 줄. 카드에서 가져오면 카드의 '이력서 한 줄'을 그대로 보여 줘요.","문장을 따로 복사하지 않아요. 이력서에서 고치면 카드의 이력서 한 줄이 고쳐져요. 요구사항이 '같은 문장을 공유한다'라서요. 직접 쓴 줄만 text를 가져요.",
+ [["id","uuid","","pk"],["entry_id","uuid","CASCADE","fk"],["card_id","uuid?","카드에서 가져온 줄 (CASCADE)","fk"],["text","text?","직접 쓴 줄에만"],["included · sort","",""]]);
+t("resume_skills","기술","resume",740,740,0,"언어, 프레임워크, DB·인프라, 도구 목록.","카드에서 뽑았으면 그 카드를 약하게 기억해요.",
+ [["id","uuid","","pk"],["name","varchar","계정 안에서 유일"],["skill_group","enum","language / framework / db_infra / tool"],["from_card_id","uuid?","","fk"]]);
+t("resume_versions","이력서 버전","resume",490,740,1,"저장해 둔 이력서 한 벌. 비교하고 복원해요.","저장하는 순간 카드 문장을 글자로 굳혀 JSON 스냅샷에 넣어요. 원본이 바뀌어도 그때 모습이 남아요.",
+ [["id","uuid","","pk"],["name · note","",""],["snapshot","jsonb","프로필·기술·항목·줄 전체"],["saved_at","timestamptz",""]]);
+t("trash_items","휴지통","system",20,660,1,"휴지통의 묶음 하나. 30일 뒤 날마다 배치로 완전히 지워요.","행을 옮기지 않고 각 행에 deleted_at·trash_id만 표시해요. 프로젝트를 지우면 그 안의 살아 있는 대화방·카드가 같은 trash_id로 묶여 함께 되살아나요.",
+ [["id","uuid","","pk"],["item_type","enum","project / chat / card / application"],["root_id","uuid","지운 대상"],["project_id","uuid?","CASCADE","fk"],["title","varchar","목록용 스냅샷"],["deleted_at · purge_after","timestamptz","+30일"]]);
+t("activity_logs","기록 원장","system",20,740,0,"잔디(꾸준히 기록하기)를 위한 덧붙이기 전용 기록. 권장 사항이에요.","지금 프로토타입은 남아 있는 메시지·카드로 잔디를 계산해서, 지우면 지난 기록이 사라져요. 원장을 두면 지워도 남아요.",
+ [["id","bigint","","pk"],["user_id","uuid","","fk"],["local_date","date","사용자 시간대의 그날"],["kind","enum","message / card"]]);
+
+// [자식, 부모, 개수, 설명, 약함]
+const R=[
+ ["user_settings","users","1:1","계정마다 설정 하나"],
+ ["user_project_prefs","users","N:1","계정의 화면 기억"],
+ ["user_project_prefs","projects","N:1","어느 프로젝트를 접었나"],
+ ["github_connections","users","0..1:1","계정에 GitHub 하나"],
+ ["projects","users","N:1","계정의 프로젝트"],
+ ["project_repos","projects","N:1","프로젝트에 레포 여러 개"],
+ ["experience_cards","projects","N:1","카드는 꼭 한 프로젝트에"],
+ ["card_competencies","experience_cards","N:1","카드의 역량"],
+ ["card_competencies","competencies","N:1","12개 중 하나"],
+ ["card_source_keys","experience_cards","N:1","초안 중복 키"],
+ ["evidence_commits","experience_cards","N:1","근거 커밋"],
+ ["evidence_prs","experience_cards","N:1","근거 PR"],
+ ["evidence_files","experience_cards","N:1","근거 코드"],
+ ["chat_rooms","projects","N:1","프로젝트에 대화방 여러 개"],
+ ["chat_rooms","experience_cards","N:0..1","패널에서 펼친 카드·되돌리기 대상",1],
+ ["chat_messages","chat_rooms","N:1","방의 메시지"],
+ ["chat_messages","experience_cards","N:0..1","이 말이 담긴 카드·카드 칩",1],
+ ["card_change_proposals","chat_messages","1:1","묻기 메시지의 변경안"],
+ ["github_runs","projects","N:1","프로젝트 레포 분석"],
+ ["github_runs","chat_messages","0..1:1","대화방에서 돌린 분석",1],
+ ["github_run_drafts","github_runs","N:1","분석이 만든 초안"],
+ ["github_run_drafts","experience_cards","N:0..1","초안으로 만든 카드",1],
+ ["applications","users","N:1","계정의 지원 기업"],
+ ["essay_questions","applications","N:1","지원의 자소서 문항"],
+ ["essay_question_cards","essay_questions","N:1","문항에 고른 카드"],
+ ["essay_question_cards","experience_cards","N:1","자소서에 쓰인 카드"],
+ ["essay_question_competencies","essay_questions","N:1","문항의 역량"],
+ ["essay_question_competencies","competencies","N:1","12개 중 하나"],
+ ["interview_questions","applications","N:1","지원의 면접 질문"],
+ ["interview_questions","experience_cards","N:0..1","답에 쓸 카드",1],
+ ["interview_question_competencies","interview_questions","N:1","질문의 역량"],
+ ["interview_question_competencies","competencies","N:1","12개 중 하나"],
+ ["resumes","users","1:1","계정의 이력서"],
+ ["resume_entries","resumes","N:1","이력서의 항목"],
+ ["resume_entries","projects","N:0..1","가져온 프로젝트"],
+ ["resume_bullets","resume_entries","N:1","항목의 줄"],
+ ["resume_bullets","experience_cards","N:0..1","카드의 이력서 한 줄 공유"],
+ ["resume_skills","resumes","N:1","이력서의 기술"],
+ ["resume_skills","experience_cards","N:0..1","카드에서 뽑은 기술",1],
+ ["resume_versions","resumes","N:1","저장한 버전"],
+ ["trash_items","users","N:1","계정의 휴지통"],
+ ["trash_items","projects","N:0..1","묶음이 속한 프로젝트"],
+ ["activity_logs","users","N:1","계정의 기록"]
+];
+
+const SCEN={
+ proj:{name:"프로젝트를 휴지통으로",root:"projects",
+  gone:["projects","chat_rooms","chat_messages","experience_cards","card_competencies","card_source_keys","evidence_commits","evidence_prs","evidence_files","project_repos","card_change_proposals","github_runs","github_run_drafts"],
+  keep:["applications","essay_questions","interview_questions","resume_entries","resume_bullets","resumes","activity_logs"],
+  clear:[],
+  text:{gone:["프로젝트와 그 안에 아직 살아 있던 대화방·카드 (같은 trash_id 한 묶음)","대화방의 메시지·제안·분석, 카드의 역량·근거는 부모를 따라 보이지 않음"],
+   keep:["지원 기업과 자소서·면접 질문 (카드 연결도 남아서 되살리면 그대로)","이력서 항목은 지우지 않고 숨김","전에 따로 지운 카드·대화방은 제 묶음에 그대로"],
+   clear:[],note:"30일 안에 되살리면 묶음째 돌아와요. 그사이 다른 프로젝트가 가져간 레포 연결만 빠져요."}},
+ card:{name:"카드를 휴지통으로",root:"experience_cards",
+  gone:["experience_cards","card_competencies","card_source_keys","evidence_commits","evidence_prs","evidence_files"],
+  keep:["chat_messages","essay_question_cards","interview_questions","resume_bullets","projects","github_run_drafts"],
+  clear:["chat_rooms"],
+  text:{gone:["카드 하나 (역량·근거·중복 키는 카드와 함께 숨음)"],
+   keep:["대화방과 메시지. 카드를 지워도 대화방은 남아요","카드 칩은 「휴지통으로 옮긴 카드예요」로 보임","자소서·면접·이력서 연결 (되살리면 그대로)"],
+   clear:["대화방의 펼친 카드(focus)와 되돌리기 기록(last_change)"],note:"중복 방지 키도 행이 남아 있어서, 같은 초안을 다시 고르면 새로 만들지 않고 이 카드를 되살려요."}},
+ chat:{name:"대화방을 휴지통으로",root:"chat_rooms",
+  gone:["chat_rooms","chat_messages","card_change_proposals"],
+  keep:["experience_cards","projects"],clear:[],
+  text:{gone:["대화방과 그 메시지"],keep:["카드. 대화방을 지워도 카드는 남아요"],clear:[],note:"오늘의 질문 방은 혼자 지울 수 없어요. 프로젝트와 함께만 휴지통으로 가요."}},
+ app:{name:"지원 기업을 휴지통으로",root:"applications",
+  gone:["applications","essay_questions","essay_question_cards","essay_question_competencies","interview_questions","interview_question_competencies"],
+  keep:["experience_cards"],clear:[],
+  text:{gone:["지원 기업과 자소서 문항·면접 질문"],keep:["거기 쓰인 경험 카드"],clear:[],note:""}},
+ purge:{name:"카드를 완전히 지우기",root:"experience_cards",
+  gone:["experience_cards","card_competencies","card_source_keys","evidence_commits","evidence_prs","evidence_files","essay_question_cards","resume_bullets"],
+  keep:["chat_messages","github_run_drafts"],
+  clear:["chat_rooms","interview_questions"],
+  text:{gone:["카드 행 자체","역량·근거·중복 키 (CASCADE)","자소서 문항의 그 카드 연결","그 카드를 보여 주던 이력서 줄"],
+   keep:["메시지의 카드 칩과 초안의 만든 카드 목록은 스냅샷 제목으로 「지워진 카드예요」"],
+   clear:["메시지의 card_id, 면접 질문의 card_id, 대화방 focus → SET NULL"],note:"휴지통에서 「완전히 지우기」나 「비우기」를 누르거나 30일이 지나면 이렇게 돼요."}},
+ unlink:{name:"레포 연결 풀기",root:"project_repos",
+  gone:["project_repos"],keep:["experience_cards","evidence_commits","evidence_prs","evidence_files","projects"],clear:[],
+  text:{gone:["project_repos 한 줄"],keep:["그 레포로 만든 카드와 근거. 카드는 레포를 이름 문자열로만 기억해요"],clear:[],note:""}},
+ leave:{name:"계정 탈퇴",root:"users",gone:Object.keys(T),keep:[],clear:[],
+  text:{gone:["모든 테이블 (users에서 CASCADE)"],keep:[],clear:[],note:"비밀번호를 확인한 뒤에만 지워요. 되돌릴 수 없어요."}}
+};
+
+const svg=document.getElementById("erd"),panel=document.getElementById("panel");
+const W=180,H=40,NS="http://www.w3.org/2000/svg";
+let mode="explore",sel="experience_cards",scen=null,coreOnly=false;
+const off=new Set();
+function el(n,a,p){const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e}
+function visible(id){const x=T[id];return !off.has(x.d)&&(!coreOnly||x.core)}
+const GROUPS=[["account",10,215,200,400],["project",240,215,220,385],["card",480,215,450,385],["chat",480,0,450,240],["apply",950,215,200,585],["resume",240,620,700,180],["system",10,620,200,180]];
+function draw(){
+  svg.innerHTML="";
+  for(const [d,x,y,w,h] of GROUPS){
+    if(off.has(d))continue;
+    el("rect",{x,y:y+6,width:w,height:h-6,rx:12,fill:"none",stroke:`var(${DOMAINS[d].c})`,"stroke-opacity":.35,"stroke-dasharray":"2 4"},svg);
+    const tx=el("text",{x:x+12,y:y+24,class:"glabel",fill:`var(${DOMAINS[d].c})`},svg);tx.textContent=DOMAINS[d].name;
+  }
+  const eg=el("g",{},svg),lg=el("g",{},svg),ng=el("g",{},svg);
+  const rel=new Set();
+  R.forEach(([a,b,card,lab,weak])=>{
+    if(!visible(a)||!visible(b))return;
+    const A=T[a],B=T[b];
+    const ax=A.x+W/2,ay=A.y+H/2,bx=B.x+W/2,by=B.y+H/2;
+    const dx=bx-ax,dy=by-ay,mx=(ax+bx)/2,my=(ay+by)/2;
+    const cx=mx-dy*.12,cy=my+dx*.12;
+    const hot=mode==="explore"&&(a===sel||b===sel);
+    if(hot){rel.add(a);rel.add(b)}
+    const dim=mode==="explore"?(sel&&!hot):!!scen;
+    el("path",{d:`M${ax},${ay} Q${cx},${cy} ${bx},${by}`,class:"edge"+(weak?" weak":"")+(hot?" hot":"")+(dim?" dim":"")},eg);
+    if(hot){const t=el("text",{x:cx*.5+mx*.5,y:cy*.5+my*.5,class:"elabel","text-anchor":"middle"},lg);t.textContent=card}
+  });
+  for(const id in T){
+    if(!visible(id))continue;
+    const x=T[id];
+    let cls="node";
+    if(mode==="explore"){if(id===sel)cls+=" sel";else if(sel&&!rel.has(id))cls+=" dim"}
+    else if(scen){const s=SCEN[scen];
+      if(s.gone.includes(id))cls+=" gone";else if(s.clear.includes(id))cls+=" clear";else if(s.keep.includes(id))cls+=" keep";else cls+=" dim";
+      if(s.root===id)cls+=" root"}
+    const g=el("g",{class:cls,tabindex:0,role:"button","aria-label":`${x.ko} (${id})`,transform:`translate(${x.x},${x.y})`},ng);
+    el("rect",{class:"box",width:W,height:H,rx:7},g);
+    el("rect",{class:"tab",width:4,height:H-12,x:6,y:6,rx:2,fill:`var(${DOMAINS[x.d].c})`},g);
+    const t1=el("text",{x:16,y:17},g);t1.textContent=id.length>24?id.slice(0,23)+"…":id;
+    const t2=el("text",{x:16,y:32,class:"ko"},g);t2.textContent=x.ko+(x.core?"":" · 보조");
+    const go=()=>{if(mode!=="explore")setMode("explore");sel=id;draw();renderPanel()};
+    g.addEventListener("click",go);
+    g.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();go()}});
+  }
+}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+function renderPanel(){
+  if(mode==="delete"){
+    if(!scen){panel.innerHTML=`<h2>지우면 어떻게 되나</h2><p class="empty">위에서 상황을 하나 고르세요. 관계도에 같이 사라지는 것은 빨강, 연결만 비워지는 것은 노랑, 그대로 남는 것은 초록으로 칠해져요.</p>`;return}
+    const s=SCEN[scen],tx=s.text;
+    const list=(cls,h,a)=>a.length?`<div class="${cls}"><h3>${h}</h3><ul>${a.map(v=>`<li>${esc(v)}</li>`).join("")}</ul></div>`:"";
+    panel.innerHTML=`<div class="ptitle"><span class="tag">지우기 상황</span><h2>${esc(s.name)}</h2></div>
+      <div class="res">${list("r-gone","같이 사라짐",tx.gone)}${list("r-clear","연결만 비워짐",tx.clear)}${list("r-keep","그대로 남음",tx.keep)}</div>
+      ${tx.note?`<div class="why">${esc(tx.note)}</div>`:""}`;
+    return;
+  }
+  const x=T[sel];if(!x){panel.innerHTML="";return}
+  const out=R.filter(r=>r[0]===sel),inn=R.filter(r=>r[1]===sel);
+  const rl=(arr,other)=>arr.map(r=>{const o=T[r[other]];return `<li><button data-go="${o.id}"><span class="card">${r[2]}</span><span><b>${esc(o.ko)}</b> <span class="mono" style="color:var(--fg-3)">${o.id}</span><br><span style="color:var(--fg-2)">${esc(r[3])}${r[4]?" · 약한 참조":""}</span></span></button></li>`}).join("");
+  panel.innerHTML=`<div class="ptitle"><span class="tag" style="color:var(${DOMAINS[x.d].c})">● ${DOMAINS[x.d].name}</span><h2>${esc(x.ko)}</h2><span class="mono">${x.id}</span></div>
+   <p>${esc(x.desc)}</p>
+   ${x.why?`<div class="why"><b>왜 이렇게?</b> ${esc(x.why)}</div>`:""}
+   <p class="sub">열</p>
+   <div style="overflow-x:auto"><table><thead><tr><th>이름</th><th>형</th><th>뜻</th></tr></thead><tbody>
+   ${x.cols.map(c=>`<tr><td class="c">${esc(c[0])}${c[3]?`<span class="k ${c[3]}">${c[3].toUpperCase()}</span>`:""}</td><td class="c" style="color:var(--fg-3)">${esc(c[1])}</td><td class="n">${esc(c[2])}</td></tr>`).join("")}
+   </tbody></table></div>
+   ${out.length?`<p class="sub">이 테이블이 가리키는 곳</p><ul class="rels">${rl(out,1)}</ul>`:""}
+   ${inn.length?`<p class="sub">이 테이블을 가리키는 곳</p><ul class="rels">${rl(inn,0)}</ul>`:""}`;
+  panel.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>{sel=b.dataset.go;off.delete(T[sel].d);if(!T[sel].core){coreOnly=false;document.getElementById("core-only").checked=false}buildFilters();draw();renderPanel()}));
+}
+function buildFilters(){
+  const f=document.getElementById("filters");f.innerHTML="";
+  for(const d in DOMAINS){const b=document.createElement("button");b.className="chip";b.setAttribute("aria-pressed",!off.has(d));
+    b.innerHTML=`<i style="background:var(${DOMAINS[d].c})"></i>${DOMAINS[d].name}`;
+    b.onclick=()=>{off.has(d)?off.delete(d):off.add(d);buildFilters();draw()};f.appendChild(b)}
+  const sc=document.getElementById("scenarios");sc.innerHTML="";
+  for(const k in SCEN){const b=document.createElement("button");b.className="chip"+(scen===k?" act":"");b.setAttribute("aria-pressed",scen===k);b.textContent=SCEN[k].name;
+    b.onclick=()=>{scen=k;buildFilters();draw();renderPanel()};sc.appendChild(b)}
+}
+function setMode(m){mode=m;
+  document.getElementById("m-explore").setAttribute("aria-pressed",m==="explore");
+  document.getElementById("m-delete").setAttribute("aria-pressed",m==="delete");
+  document.getElementById("scenarios").hidden=m!=="delete";
+  document.getElementById("lg-del").hidden=m!=="delete";
+  if(m==="delete"&&!scen)scen="proj";
+  buildFilters();draw();renderPanel()}
+document.getElementById("m-explore").onclick=()=>setMode("explore");
+document.getElementById("m-delete").onclick=()=>setMode("delete");
+document.getElementById("core-only").onchange=e=>{coreOnly=e.target.checked;if(coreOnly&&!T[sel].core)sel="experience_cards";draw();renderPanel()};
+buildFilters();draw();renderPanel();
+</script>
