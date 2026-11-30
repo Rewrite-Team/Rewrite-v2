@@ -6,6 +6,7 @@
 > **도메인별 확정 현황** (하나씩 논의해 확정 중)
 > - ✅ 2.1 계정·설정 — 2026-12-01 확정
 > - ✅ 2.2 프로젝트·GitHub — 2026-12-01 확정 (보관함 포함)
+> - ✅ 2.3 경험 카드 — 2026-12-01 확정
 > - ⏳ 나머지 도메인 — v0.1 초안. **기획 변경: 휴지통이 없어지고 삭제는 확인 후 즉시, 보관함은 프로젝트만.** 남은 휴지통 관련 내용(`trash_items`, ⟂ 표시)은 해당 도메인을 정할 때 지운다.
 
 ## 0. 설계 원칙
@@ -238,32 +239,29 @@ erDiagram
 
 > 레포 목록은 GitHub에서 언제든 다시 불러오는 **캐시**라 정규화하지 않는다. 실제 연결은 `projects.repo_*`.
 
-### 2.3 경험 카드
+### 2.3 경험 카드 ✅
 
-#### `experience_cards` ⟂ — 서비스의 중심
+**원칙** — STAR 네 칸과 역량은 대화 내용을 담는 곳이라 **AI가 채운다**. 제목과 이력서 한 줄은 **시킬 때만** 바뀐다(채팅에서 요청하거나 사용자가 직접 고침, 마지막에 바꾼 쪽이 남는다). 회고는 **AI가 절대 건드리지 않는다**.
+
+#### `experience_cards` — 서비스의 중심
 | 열 | 형 | 설명 |
 |---|---|---|
 | id | uuid **PK** | |
-| user_id | uuid FK | |
+| user_id | uuid FK→users CASCADE | |
 | project_id | uuid **NOT NULL** FK→projects CASCADE | "반드시 한 프로젝트에 속한다" |
-| title | varchar(100) default '제목 없는 카드' | |
-| title_locked | boolean | 사용자가 제목을 정함 → AI가 다시 짓지 않음 (프로토 `titled`) |
-| ai_managed | boolean | 대화로 만들어진 카드 → AI가 요약·이력서 한 줄을 이어서 고침 (프로토 `auto`) |
-| period_start / period_end | date? | 만들 때 프로젝트 기간을 복사, 이후 따로 |
-| role | varchar(100) | 만들 때 프로젝트 역할을 복사 |
-| summary | text | 한 줄 요약 |
-| star_situation / star_task / star_action / star_result | text default '' | STAR. 빈칸은 빈칸 그대로 (AI는 모르는 수치를 지어내지 않는다) |
-| resume_line | text | 이력서 한 줄. **마스터 이력서와 공유하는 원본** |
-| resume_line_ai | text? | 사용자가 처음 고치기 전 AI 문장 (「AI 문장으로 되돌리기」) |
-| resume_line_edited | boolean | 사용자가 고침 → AI가 덮어쓰지 않음 |
-| retrospect | text | 회고. **AI가 만들거나 고치지 않는다**. 되돌리기·제안 반영 때도 유지 |
-| source | enum(`chat`,`github`,`manual`) | 출처 배지, 잔디 집계 |
-| repo_full_name | varchar? | 근거 레포 `owner/name` (연결이 풀려도 남는 약한 참조) |
-| version | int default 1 | 낙관적 잠금 (프로토 `rev`). 제목·STAR·역량 직접 수정, 대화 반영, 제안 반영, **되돌리기** 때 +1. 회고·이력서 한 줄 직접 수정은 올리지 않는다. 되돌리기도 옛 값으로 돌리지 않고 +1 (옛 제안의 `base_version`이 다시 맞아 버리는 ABA를 막는다) |
-| created_at / updated_at | timestamptz | |
+| title | varchar(50) **NOT NULL** | 만들 때 한 번 짓는다 — 대화·GitHub 초안이면 AI, 「직접 만들기」면 사용자. 그 뒤로는 채팅 요청이나 직접 수정으로만 바뀐다 |
+| star_situation / star_task / star_action / star_result | text default '' | STAR. 대화하며 AI가 채운다. 모르는 수치는 지어내지 않고 빈칸으로 둔다. 장면 속 내 역할은 과제(T)에 쓴다 |
+| resume_line | varchar(200) default '' | 이력서 한 줄(명사형 종결). **처음엔 비어 있다** (출처와 상관없이). 채팅에서 써 달라고 하거나 사용자가 직접 고쳐 저장할 때만 바뀐다. **마스터 이력서와 공유하는 원본** |
+| retrospect | text default '' | 회고. 사용자만 쓴다 |
+| source | enum(`chat`,`github`,`manual`) | 만든 경로. 기록용이며 바꾸지 않는다. 화면의 GitHub 배지는 근거가 있는지로 판단한다 |
+| version | int default 1 | 낙관적 잠금 (프로토 `rev`). 제목·STAR·역량·이력서 한 줄이 바뀔 때마다(사용자·AI 모두) +1. **회고만 고치면 올리지 않는다**. 「되돌리기」도 옛 값으로 돌리지 않고 +1 (ABA 방지) |
+| created_at / updated_at | timestamptz | 목록은 `created_at` 최근순 |
 
-- 카드가 보이는 모든 곳에 프로젝트 이름이 붙는다 → 목록 조회는 항상 `projects` 조인.
-- 인덱스: `(user_id, updated_at desc) WHERE deleted_at IS NULL`, `(project_id)`.
+- **카드에 없는 것**: 기간·날짜(화면 어디에도 카드 시기를 표시하지 않는다), 역할, 한 줄 요약, AI 잠금 표시(`titled`·`auto`·`resumeLineEdited`·`aiLine`).
+- 목록 미리보기는 이력서 한 줄, 비어 있으면 상황(S)의 앞부분.
+- 카드가 보이는 모든 곳에 프로젝트 이름이 붙는다 → 목록 조회는 항상 `projects` 조인. 보관한 프로젝트의 카드는 보이지 않는다(§2.2).
+- **목록 순서 — 최근에 만든 카드부터.** 프로젝트 안(프로젝트 화면·AI 채팅 오른쪽 패널)이든 전체 카드(경험 위키·역량별 목록·자소서 카드 고르기)든 같다. AI가 카드를 고쳐도 순서는 바뀌지 않는다. 타임라인 잔가지만 시간 축이라 오래된 카드가 왼쪽이다(프로젝트 가지 위에 만든 순서대로 고르게 나눠 그린다).
+- 인덱스: `(user_id, created_at desc)`, `(project_id, created_at desc)`.
 
 #### `competencies` — 고정 12개 (조회 테이블)
 | 열 | 형 | 설명 |
@@ -283,29 +281,37 @@ erDiagram
 > 역량마다 색을 두지 않는다 (design-guide). 프로토타입의 `tone`은 옮기지 않는다.
 
 #### `card_competencies` — 카드 ↔ 역량 (N:M)
-`card_id` FK `ON DELETE CASCADE`, `competency_id` FK, **PK(card_id, competency_id)**.
-카드당 **최대 3개** (트리거 또는 서비스 계층). 최소 개수는 강제하지 않는다 — 제목만 있는 새 카드(「새 카드」)도 있으므로.
+| 열 | 형 | 설명 |
+|---|---|---|
+| card_id | uuid FK CASCADE | **PK(card_id, competency_id)** |
+| competency_id | smallint FK | |
+| picked_by | enum(`ai`,`user`) | 누가 골랐나 |
+
+- 카드당 **최대 3개** (트리거 또는 서비스 계층). 최소 개수는 강제하지 않는다 — 제목만 있는 새 카드도 있다.
+- 대화로 STAR가 **새로 채워질 때** AI가 역량을 다시 고른다. 이때 `picked_by='user'`인 역량은 빼지 않고, 남은 자리(AI가 고른 것)만 바꾼다. 사용자가 3개를 모두 골랐으면 AI는 건드리지 않는다. GitHub 초안은 역량을 붙여 만든다.
+- 사용자가 카드에서 역량을 고르면 `user`, 빼면 행 삭제.
 
 #### `card_source_keys` — GitHub 초안 중복 방지
 | 열 | 형 | 설명 |
 |---|---|---|
-| card_id | uuid FK `ON DELETE CASCADE` | |
+| card_id | uuid FK CASCADE | |
 | user_id | uuid FK→users CASCADE | |
-| draft_key | varchar | `gh:<owner/name 소문자>:<규칙|pr-N|commit-sha>` |
+| draft_key | varchar | `gh:<repo_github_id>:<규칙 \| pr-N \| commit-sha>` — 레포 **숫자 id**라 레포 이름이 바뀌어도 같은 초안 |
 
-- **UNIQUE (user_id, draft_key)** — "이미 만든 카드는 다시 만들지 않는다". 같은 이야기를 담은 대화 카드에도 키를 여러 개 붙일 수 있다 (프로토 `evidence.keys`).
-- 키를 가진 카드가 휴지통에 있으면 새로 만들지 않고 **그 카드를 되살린다**. 소프트 삭제라 행이 남아 있어 유일 제약이 그대로 작동한다.
-- 그 카드가 **프로젝트 묶음째** 휴지통에 있으면 카드 하나만 꺼낼 수 없다. 이때는 「휴지통의 프로젝트에 이미 있는 카드」로 알리고 만들지 않는다 (프로토타입은 같은 키로 새 카드를 만들지만, 유일 제약과 충돌하고 되살릴 때 중복이 생긴다).
+- **UNIQUE (user_id, draft_key)** — 이미 카드가 된 초안은 다시 분석해도 보여 주지 않는다. 같은 이야기를 담은 대화 카드에 키를 여러 개 붙일 수 있다 (프로토 `evidence.keys`).
+- 카드를 **지우면 키도 함께 지워져** 그 초안이 다시 나온다(고르지 않으면 그만). 따로 숨기는 테이블은 두지 않는다.
+- 보관한 프로젝트의 카드는 지워진 게 아니므로 키가 남아 다시 나오지 않는다.
 
 #### 근거 — `evidence_commits` · `evidence_prs` · `evidence_files`
 | 테이블 | 열 |
 |---|---|
-| evidence_commits | id, card_id FK CASCADE, sha varchar(40), message, committed_at, url, sort |
-| evidence_prs | id, card_id FK CASCADE, number int, title, state enum(`merged`,`closed`,`open`), pr_date (병합 → 닫힘 → 연 날 순으로 있는 값), url, sort |
-| evidence_files | id, card_id FK CASCADE, path, line_start, line_end, highlight_lines int[], url, code text?, sort |
+| evidence_commits | id, card_id FK CASCADE, repo_github_id, sha varchar(40), message, committed_at, url, sort |
+| evidence_prs | id, card_id FK CASCADE, repo_github_id, number int, title, state enum(`merged`,`closed`,`open`), pr_date (병합 → 닫힘 → 연 날 순으로 있는 값), url, sort |
+| evidence_files | id, card_id FK CASCADE, repo_github_id, commit_sha varchar(40), path, line_start, line_end, highlight_lines int[], url, sort |
 
-- `evidence_files.code`는 **코드 원문 저장 여부**가 열린 질문이라 비워 둘 수 있게 했다 (비우면 url로 GitHub에서 그때 불러온다).
-- 카드 화면에서 접힌 채로만 보여 주므로 JSON 한 칸으로 둘 수도 있지만, 커밋·PR을 다른 카드와 대조(중복 판단, 열린 질문 §9)하려면 행으로 두는 편이 낫다.
+- **코드 원문은 저장하지 않는다.** 카드를 열면 `commit_sha`·`path`·줄 범위로 GitHub에서 그때 코드를 불러온다(그래서 코드가 나중에 바뀌어도 그때 코드가 보인다). GitHub 연결이 끊겼거나 레포가 삭제·비공개로 바뀌어 불러올 수 없으면 「코드를 불러올 수 없어요」와 경로·링크만 보여 준다.
+- 커밋·PR은 짧은 글이라 저장한다. 레포 연결을 끊어도 남는다.
+- 행으로 두는 이유: 어떤 커밋·PR이 이미 카드가 됐는지 대조(초안 합치기, 열린 질문 §9)하려면.
 
 ### 2.4 대화방
 
@@ -367,7 +373,7 @@ erDiagram
 | decided_at | timestamptz? | |
 
 - 「항상 허용」 = `status='ok'` + `users.card_perm='auto'`를 한 트랜잭션에서.
-- 반영(`update`)할 때도 지금 카드의 **회고와, 사용자가 고친 이력서 한 줄(`resume_line_edited`)은 그대로 둔다**. 이 둘은 `version`을 올리지 않으므로, 허락을 기다리는 사이 고친 값이 제안의 `after`로 덮이지 않게 하려는 것이다.
+- 반영(`update`)할 때도 지금 카드의 **회고는 그대로 둔다**. 회고는 `version`을 올리지 않으므로, 허락을 기다리는 사이 고친 회고가 제안의 `after`로 덮이지 않게 하려는 것이다.
 
 #### `github_runs` — 레포 분석 작업 (메시지 1:0..1)
 화면을 떠나도 이어지므로 서버 작업으로 둔다 (프로토타입은 메모리에서 돌고 새로고침하면 「멈춤」).
@@ -389,7 +395,7 @@ erDiagram
 | id | uuid **PK** | |
 | run_id | uuid FK CASCADE | |
 | draft_key | varchar | `card_source_keys`와 같은 키 |
-| payload | jsonb | `{title, summary, star{}, competencies[], period, role, evidence}` 초안 그대로 |
+| payload | jsonb | `{title, star{}, competencies[], evidence}` 초안 그대로 (이력서 한 줄은 없다 — 카드가 되면 비어 있다) |
 | picked | boolean | 사용자가 고름 |
 | made_card_id | uuid? (FK 없음) | 고른 초안으로 만든 카드 (프로토 `madeIds`). 카드 칩처럼 살아 있음 / 휴지통 / 「지워진 카드예요」를 가려야 하므로 FK로 비우지 않는다 |
 
@@ -586,7 +592,7 @@ erDiagram
 | 2 | ~~프로젝트당 레포 1개 vs N개~~ | 해결(§2.2): **1개** |
 | 3 | 휴지통: 소프트 삭제 vs JSON 복사 | 소프트 삭제 + 묶음 id |
 | 4 | 대화 카드와 GitHub 초안이 같은 이야기일 때 합치는 기준 (열린 질문) | `card_source_keys`에 키를 더 붙여 표시만. 합치는 규칙은 미정 |
-| 5 | 코드 원문 저장 (열린 질문) | `evidence_files.code`를 비워 둘 수 있게 |
+| 5 | ~~코드 원문 저장~~ | 해결(§2.3): 저장하지 않고 커밋 sha로 그때 불러온다 |
 | 6 | 이력서 버전을 복원할 때 카드의 이력서 한 줄도 바꾸나 | 바꾼다. 문장을 공유한다는 요구사항(§5.3)을 따르면 피할 수 없다. 카드를 건드리지 않으려면 줄마다 덮어쓴 문장을 두는 **요구사항 변경**이 필요 |
 | 7 | 지원 기업별 '제출용 이력서' (열린 질문) | 생기면 `resume_versions`에 `application_id?`를 더하는 방식이 가장 가벼움 |
 | 8 | 잔디를 계산 vs 원장 | 원장(`activity_logs`) 권장 |
@@ -605,7 +611,7 @@ erDiagram
 | `.keywords[]` | `card_competencies` |
 | `.key`, `.evidence.keys[]` | `card_source_keys` |
 | `.evidence.{commits,prs,files}` | `evidence_commits` · `evidence_prs` · `evidence_files` |
-| `.rev`, `.titled`, `.auto`, `.aiLine` | `version`, `title_locked`, `ai_managed`, `resume_line_ai` |
+| `.rev` / `.titled`, `.auto`, `.aiLine`, `.resumeLineEdited`, `.period`, `.role`, `.summary`, `.evidence.files[].code` | `version` / 모두 없앰 |
 | `chats[]` (`focus`, `last`, `daily`, `named`) | `chat_rooms` |
 | `chats[].msgs[]` (`done`/`command`/`hold`) | `chat_messages` (`feed_state`) |
 | `msg.pending` | `card_change_proposals` |
