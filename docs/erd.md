@@ -5,7 +5,8 @@
 
 > **도메인별 확정 현황** (하나씩 논의해 확정 중)
 > - ✅ 2.1 계정·설정 — 2026-12-01 확정
-> - ⏳ 나머지 도메인 — v0.1 초안. **기획 변경: 휴지통이 없어지고(확인 후 즉시 삭제) 보관함(보내기·꺼내기)이 생긴다.** 휴지통 관련 내용(`trash_items`, ⟂ 표시, §4)은 해당 도메인을 정할 때 고친다.
+> - ✅ 2.2 프로젝트·GitHub — 2026-12-01 확정 (보관함 포함)
+> - ⏳ 나머지 도메인 — v0.1 초안. **기획 변경: 휴지통이 없어지고 삭제는 확인 후 즉시, 보관함은 프로젝트만.** 남은 휴지통 관련 내용(`trash_items`, ⟂ 표시)은 해당 도메인을 정할 때 지운다.
 
 ## 0. 설계 원칙
 
@@ -33,7 +34,7 @@ erDiagram
     users ||--o{ trash_items : has
     users ||--o{ activity_logs : records
 
-    projects ||--o{ project_repos : links
+    project_categories ||--o{ projects : classifies
     projects ||--o{ experience_cards : contains
     projects ||--|{ chat_rooms : contains
     projects ||--o{ trash_items : "bundle of"
@@ -152,40 +153,72 @@ erDiagram
 
 ### 2.2 프로젝트·GitHub
 
-#### `projects` ⟂
+#### `projects`
 | 열 | 형 | 설명 |
 |---|---|---|
 | id | uuid **PK** | |
-| user_id | uuid FK | |
-| title | varchar(100) | 레포로 만들면 레포 이름 |
-| summary | text | |
-| role | varchar(100) | 예: "백엔드 (Spring Boot), 4인 팀" |
-| period_start | date? | 달(1일) |
-| period_end | date? | 진행 중이면 비움 |
-| status | enum(`ongoing`,`done`) | 「프로젝트 완료」. 완료하면 시작 달이 있을 때 빈 `period_end`를 이번 달로(시작이 미래면 시작 달로), 다시 열면 비운다 |
-| created_at / updated_at | timestamptz | `updated_at`은 카드·레포가 바뀌어도 갱신 (목록 정렬) |
+| user_id | uuid FK→users CASCADE | |
+| category_id | smallint **NOT NULL** FK→project_categories | 만들 때 고른다. 「GitHub에서 가져오기」는 기본값 「사이드 프로젝트」 |
+| title | varchar(50) | 레포로 만들면 레포 이름 |
+| summary | varchar(200) default '' | 한 줄 소개. 직접 만들면 비어 있다. 레포를 연결하면 **비어 있을 때만** AI가 쓴다. 이후 사용자가 고친다 |
+| involvement | text default '' | **참여 정보** — 맡은 일·기술·인원 등을 자유롭게. 레포를 연결하면 AI가 기술 스택을 넣는다: 비어 있으면 그대로 채우고, 내용이 있으면 끝에 `기술 스택: …` 한 줄을 **덧붙인다**. 이후 사용자가 고친다 |
+| period_start | date **NOT NULL** | 시작 달(1일). 직접 만들기 기본값은 이번 달, GitHub에서 가져오면 첫 커밋 달 |
+| period_end | date? | 끝 달. 비어 있으면 진행 중 |
+| repo_github_id | bigint? | 연결한 GitHub 레포의 **숫자 id** (이름이 바뀌어도 같은 레포) |
+| repo_owner / repo_name | varchar? | 지금 이름. 분석할 때마다 갱신 |
+| repo_default_branch | varchar? | 분석할 브랜치 |
+| repo_linked_at / repo_analyzed_at | timestamptz? | 연결한 시각 / 마지막 분석 |
+| archived_at | timestamptz? | 값이 있으면 **보관함**에 있다 |
+| created_at / updated_at | timestamptz | `updated_at`은 프로젝트 행 자체를 고칠 때만 (카드·대화가 바뀌어도 건드리지 않는다) |
 
-- **유형 열 없음** — 해커톤·팀과제·알바·스터디 모두 같은 프로젝트 (§5, §8 "경험 카드 유형"도 없앰).
-- CHECK: `status='done' AND period_start IS NOT NULL → period_end IS NOT NULL`, `period_end >= period_start`. 시작 달을 모르면 완료여도 끝 달이 빈다.
-- 프로젝트를 만들면 같은 트랜잭션에서 **오늘의 질문 방**을 만든다 (§2.4).
+**상태 — 저장하지 않고 계산한다**
+- **완료 = `period_end`가 있고 이번 달(한국 시간) 이하.** 그 밖에는 진행 중.
+- 「프로젝트 완료」 = 끝 달을 이번 달로 채운다. 「다시 진행」 = 끝 달을 비운다. 끝 달을 미래로 적어 두면 그 달이 되면 완료가 된다.
+- 진행 중인 프로젝트에서만 오늘의 질문을 한다.
 
-#### `project_repos` — 프로젝트 ↔ GitHub 레포 연결
+**제약**
+- CHECK `period_end IS NULL OR period_end >= period_start`.
+- CHECK 레포 열(`repo_github_id`·`repo_owner`·`repo_name`·`repo_default_branch`·`repo_linked_at`)은 **모두 있거나 모두 없다**.
+- **UNIQUE (user_id, repo_github_id)** — 한 레포는 한 계정 안에서 프로젝트 하나에만 (보관한 프로젝트 포함).
+
+**GitHub 레포 — 프로젝트당 하나**
+- 연결은 0개 또는 1개. 바꾸려면 끊고 다시 연결한다. 끊으면 레포 열만 비우고, 카드와 근거는 남는다.
+- 레포 고르는 화면에서 이미 다른 프로젝트에 연결된 레포는 **흐리게 보이고 고를 수 없다** — 「모여봄」에 연결됨 / 보관함의 「모여봄」에 연결됨. 「GitHub에서 가져오기」도 같은 목록을 쓴다. DB의 UNIQUE는 안전장치.
+- 「GitHub에서 가져오기」: 제목 = 레포 이름, 카테고리 = 사이드 프로젝트, 시작 달 = 첫 커밋 달, 마지막 커밋이 **2달 넘게** 지났으면 끝 달 = 마지막 커밋 달(완료로 들어온다). 만든 직후 프로젝트 화면에서 기간을 확인하게 보여 준다.
+- 커밋 수·PR 수는 분석 결과라 분석 작업(`github_runs`)에 둔다.
+
+**목록 순서 — 기간순 (계산)**
+진행 중인 프로젝트가 먼저(시작 달 최근순), 그다음 완료한 프로젝트(끝 달 최근순). 경험 위키·AI 채팅 왼쪽·타임라인·이력서가 같은 순서다. 인덱스 `(user_id, archived_at, period_end, period_start)`.
+
+**보관함 — 프로젝트만**
+- 보관할 수 있는 것은 **프로젝트뿐**이다. 경험 카드·대화방·지원 기업은 보관하지 않는다(지우기만 있다).
+- 보관한 프로젝트와 그 안의 대화방·카드는 **보관함 말고는 어디에도 보이지 않는다** — 경험 위키, AI 채팅, 타임라인, 홈 레이더·잔디의 카드 수, 자소서·면접 카드 고르기, 마스터 이력서, 오늘의 질문(멈춤), AI가 카드를 고르는 범위.
+- 카드·대화방에는 보관 열이 없다. 보이는지는 `projects.archived_at IS NULL`로 판단한다.
+- **보관할 때 연결을 끊는다** (삭제와 같게). 그 프로젝트 카드들의 자소서 연결(`essay_question_cards`)·이력서 줄(`resume_bullets`)은 지우고, 면접 질문의 `card_id`·이력서 기술의 `from_card_id`는 비우고, 이력서의 그 프로젝트 항목(`resume_entries`)도 지운다. **꺼내도 돌아오지 않는다.**
+- 남는 것: 대화방 메시지의 카드 칩, 레포 분석의 만든 카드 목록(「보관함에 있는 카드예요」), GitHub 중복 방지 키(`card_source_keys` — 같은 초안으로 다시 만들지 않는다), 레포 연결.
+- 꺼내기 = `archived_at`을 비운다. 프로젝트·대화방·카드가 그대로 돌아온다.
+
+**지우기** — 확인 문구 후 **즉시 완전 삭제**. 대화방·카드·근거·이력서 항목·분석 작업까지 CASCADE. 지원 기업은 남는다(자소서·면접의 카드 연결은 카드 삭제 규칙대로).
+
+#### `project_categories` — 고정 13개 (조회 테이블)
 | 열 | 형 | 설명 |
 |---|---|---|
-| id | uuid **PK** | |
-| user_id | uuid FK | 유일성 검사용으로 함께 둔다 |
-| project_id | uuid FK→projects `ON DELETE CASCADE` | |
-| owner / name | varchar | |
-| url | text | |
-| branch | varchar default `main` | 분석 뒤 실제 기본 브랜치 |
-| analyzed_at | timestamptz? | 마지막 분석 |
-| commit_count / pr_count | int? | 분석 때 센 값(캐시) |
+| id | smallint **PK** | 표시 순서 |
+| code | varchar **UNIQUE** | 영문 고정 키. 화면 이름이 바뀌어도 코드·AI 프롬프트가 깨지지 않게 |
+| name | varchar | 화면 이름 |
 
-- **UNIQUE (user_id, lower(owner), lower(name))** — 한 레포는 한 계정의 한 프로젝트에만. 다른 프로젝트에 연결하면 이전 연결을 옮긴다.
-- 1 프로젝트 : N 레포. 요구사항 문장은 단수지만 프로토타입은 배열이고, 프론트·백 레포를 한 프로젝트로 두는 경우가 흔하다.
-- 연결을 풀어도 카드·근거는 남는다 → 카드는 이 테이블을 FK로 가리키지 않고 `repo_full_name` 문자열로만 기억한다.
-- 휴지통에 있는 프로젝트의 연결 행도 유일 제약에 걸린다. 다른 프로젝트에 연결하면 **휴지통 프로젝트의 행도 옮긴다** → 그 프로젝트를 되살리면 그 레포는 빠져 있다 (프로토타입과 같은 결과).
-- 「GitHub에서 가져오기」에서 "이미 연결된 프로젝트"를 찾을 때는 `projects.deleted_at IS NULL`과 조인한다. 휴지통 프로젝트를 돌려주지 않는다.
+| id | code | 이름 | id | code | 이름 |
+|---|---|---|---|---|---|
+| 1 | `job` | 직장 | 8 | `study` | 스터디 및 교육 |
+| 2 | `intern` | 인턴 | 9 | `side` | 사이드 프로젝트 |
+| 3 | `part_time` | 아르바이트 | 10 | `volunteer` | 봉사 활동 |
+| 4 | `contest` | 공모전 및 대회 | 11 | `abroad` | 해외 경험 |
+| 5 | `external` | 대외활동 | 12 | `startup` | 창업 및 프리랜서 |
+| 6 | `club` | 동아리 | 13 | `etc` | 기타 |
+| 7 | `academic` | 학업 | | | |
+
+- 프로젝트 하나에 카테고리 하나. 사용자가 새로 만들 수 없다(목록 밖이면 「기타」).
+- 소속 기관(회사·학교 이름) 열은 두지 않는다.
 
 #### `github_connections` — 계정의 GitHub 레포 연결 (1:0..1)
 로그인과 무관하게 **GitHub OAuth로 권한만 받는다**. 프로토타입의 "주소만 넣어 공개 API로 불러오기"는 없어진다.
@@ -201,9 +234,9 @@ erDiagram
 | directory | jsonb | 내 레포·소속 조직·기여한 레포 목록 캐시 `owners[{login,type,name,source?(contributed),projects[],repos[{owner,name,url,description,language,pushed_at,fork}]}]`, `warnings[]` |
 | fetched_at | timestamptz | |
 
-- 연결을 끊으면 이 행(토큰·캐시)만 지운다. 프로젝트의 레포 연결(`project_repos`)과 카드는 남는다.
+- 연결을 끊으면 이 행(토큰·캐시)만 지운다. 프로젝트의 레포 열과 카드는 남는다.
 
-> 레포 목록은 GitHub에서 언제든 다시 불러오는 **캐시**라 정규화하지 않는다. 실제 연결은 `project_repos`.
+> 레포 목록은 GitHub에서 언제든 다시 불러오는 **캐시**라 정규화하지 않는다. 실제 연결은 `projects.repo_*`.
 
 ### 2.3 경험 카드
 
@@ -315,7 +348,7 @@ erDiagram
 
 - **UNIQUE (chat_id, daily_date) WHERE daily_date IS NOT NULL** — "같은 날에는 같은 질문". 첫 조회 때 만들거나(create-on-read) 날마다 배치로 만든다.
 - 칩을 누를 때 카드 상태는 계산한다: 살아 있음 → 펼치기 / `deleted_at` 있음 → 「휴지통으로 옮긴 카드예요」 / 행 없음 → 「지워진 카드예요」. 그래서 `touch.card_id`는 FK가 아닌 jsonb 안의 값이다.
-- 「오늘 답했는지」 점 = `projects.status='ongoing'` ∧ 오늘 날짜의 `me` 메시지가 그 방에 없음 (저장하지 않음).
+- 「오늘 답했는지」 점 = 프로젝트가 진행 중(§2.2) ∧ 오늘 날짜의 `me` 메시지가 그 방에 없음 (저장하지 않음).
 - 인덱스: `(chat_id, seq)`, `(card_id)`.
 
 #### `card_change_proposals` — 「카드 바꾸기 전에 묻기」 (메시지 1:0..1)
@@ -527,28 +560,30 @@ erDiagram
 | 이력서 항목 → 프로젝트 | N : 0..1, 프로젝트당 항목 하나 | §7 |
 | 이력서 줄 → 카드 | N : 0..1, 항목 안에서 카드당 하나 | §5.3 이력서 한 줄 공유 |
 
-## 4. 지우기·되살리기 규칙 (FK 동작)
+## 4. 지우기·보관 규칙 (FK 동작)
 
-| 대상을 지우면 | 함께 가는 것 | 남는 것 |
+삭제는 모두 **확인 문구 후 즉시 완전 삭제**다. 되살리기는 없다. 보관은 프로젝트만 된다 (§2.2).
+
+| 이렇게 하면 | 함께 가는 것 | 남는 것 |
 |---|---|---|
-| 프로젝트 (휴지통) | 살아 있던 대화방·카드 (같은 `trash_id`) | 지원 기업, 이력서 항목(숨김), 레포 연결 행 |
-| 카드 (휴지통) | — | 대화방·메시지·칩, 자소서/면접 연결, 이력서 줄. 대화방의 `focus`·`last_change`만 비움 |
-| 대화방 (휴지통) | 메시지 | 카드 ("대화방을 지워도 카드는 남는다") |
-| 지원 기업 (휴지통) | 문항·질문 | 카드 |
-| 카드 완전 삭제 | 역량·중복 키·근거·자소서 연결·이력서 줄 (CASCADE) | 메시지 `card_id`·면접 `card_id`·대화방 `focus` → `SET NULL`. 칩·만든 카드 목록은 스냅샷 제목으로 「지워진 카드예요」 |
-| 레포 연결 풀기 | `project_repos` 행 | 카드와 근거 |
+| 프로젝트 삭제 | 대화방·메시지·카드·근거·이력서 항목·분석 작업 (CASCADE) | 지원 기업 (카드 연결은 아래 카드 삭제 규칙대로) |
+| 프로젝트 보관 | 숨김: 대화방·카드. 끊음: 그 카드들의 자소서 연결·이력서 줄·이력서 항목, 면접 `card_id`·기술 `from_card_id` 비움 | 카드 칩, 만든 카드 목록, 중복 방지 키, 레포 연결 |
+| 프로젝트 꺼내기 | 대화방·카드가 돌아온다 | 끊은 연결은 돌아오지 않는다 |
+| 카드 삭제 | 역량·중복 키·근거·자소서 연결·이력서 줄 (CASCADE) | 메시지 `card_id`·면접 `card_id`·대화방 `focus` → `SET NULL`. 칩·만든 카드 목록은 스냅샷 제목으로 「지워진 카드예요」 |
+| 대화방 삭제 | 메시지 | 카드 ("대화방을 지워도 카드는 남는다") |
+| 지원 기업 삭제 | 문항·질문 | 카드 |
+| 레포 연결 끊기 | 프로젝트의 레포 열을 비움 | 카드와 근거 |
 | 계정 탈퇴 | 전부 (CASCADE) | — |
 
 - 오늘의 질문 방은 혼자 지우거나 이름을 바꿀 수 없다.
-- 프로젝트 완전 삭제: 카드·대화방·레포 연결·이력서 항목·분석 작업까지 CASCADE. 지원 기업은 남는다 (자소서·면접의 카드 연결만 위 규칙대로).
-- 대화방 「되돌리기」: `last_change_version = 카드.version`일 때만. 카드를 만든 변경이면 카드를 휴지통으로, 아니면 `last_change_before`로 되돌리되 **회고와 사용자가 고친 이력서 한 줄은 그대로**, `version`은 +1.
+- 대화방 「되돌리기」: `last_change_version = 카드.version`일 때만. 카드를 만든 변경을 되돌릴 때의 동작(휴지통이 없어짐)은 대화방 도메인에서 정한다. 그 밖에는 `last_change_before`로 되돌리되 **회고와 사용자가 고친 이력서 한 줄은 그대로**, `version`은 +1.
 
 ## 5. 결정이 필요한 것
 
 | # | 질문 | 이 문서의 선택 |
 |---|---|---|
 | 1 | ~~요구사항 §8 "없앤 것"의 오늘의 질문·연속 기록~~ | 해결: 옛 문구라 §8에서 뺐다. 오늘의 질문(§5.2)과 연속 기록일(§6 홈)은 **있는 기능**으로 모델링 |
-| 2 | 프로젝트당 레포 1개 vs N개 | N개 (프로토타입 그대로) |
+| 2 | ~~프로젝트당 레포 1개 vs N개~~ | 해결(§2.2): **1개** |
 | 3 | 휴지통: 소프트 삭제 vs JSON 복사 | 소프트 삭제 + 묶음 id |
 | 4 | 대화 카드와 GitHub 초안이 같은 이야기일 때 합치는 기준 (열린 질문) | `card_source_keys`에 키를 더 붙여 표시만. 합치는 규칙은 미정 |
 | 5 | 코드 원문 저장 (열린 질문) | `evidence_files.code`를 비워 둘 수 있게 |
@@ -565,7 +600,7 @@ erDiagram
 | 프로토타입 (`rewrite-proto-v14`) | 테이블 |
 |---|---|
 | `rewrite-accounts[]`, `state.user` | `users` (+ `auth_sessions`, `push_tokens`, `user_consents` 새로 생김) |
-| `projects[]` / `.repos[]` | `projects` / `project_repos` |
+| `projects[]` / `.repos[]` | `projects` (레포는 `repo_*` 열, 프로젝트당 하나). `status`는 없앰(기간으로 계산), `role` → `involvement`, 카테고리 새로 생김 |
 | `experiences[]` | `experience_cards` |
 | `.keywords[]` | `card_competencies` |
 | `.key`, `.evidence.keys[]` | `card_source_keys` |
