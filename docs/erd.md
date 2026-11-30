@@ -7,6 +7,7 @@
 > - ✅ 2.1 계정·설정 — 2026-12-01 확정
 > - ✅ 2.2 프로젝트·GitHub — 2026-12-01 확정 (보관함 포함)
 > - ✅ 2.3 경험 카드 — 2026-12-01 확정
+> - ✅ 2.4 대화방 — 2026-12-01 확정
 > - ⏳ 나머지 도메인 — v0.1 초안. **기획 변경: 휴지통이 없어지고 삭제는 확인 후 즉시, 보관함은 프로젝트만.** 남은 휴지통 관련 내용(`trash_items`, ⟂ 표시)은 해당 도메인을 정할 때 지운다.
 
 ## 0. 설계 원칙
@@ -16,8 +17,8 @@
 | 1 | 모든 최상위 테이블에 `user_id` | "데이터는 계정마다 나뉜다" (요구사항 §5.6). 조회·권한·탈퇴 삭제를 한 열로 처리 |
 | 2 | PK는 `uuid`, 시각은 `timestamptz`, 날짜·달은 `date`(달은 그달 1일). **"하루"는 모두 한국 시간(Asia/Seoul)** | 사용자 대부분이 국내라 시간대를 사용자마다 두지 않는다. 오늘의 질문·잔디·D-day의 날짜는 한국 날짜다. 해외 사용자가 생기면 `users.timezone` 한 열로 넓힌다 |
 | 3 | 휴지통은 **소프트 삭제** (`deleted_at` + `trash_id`) | 프로토타입은 행을 JSON으로 복사해 옮기지만, DB에서는 같은 행에 표시만 하고 묶음(`trash_item`)으로 함께 되살린다 |
-| 4 | 카드는 `version` 열로 낙관적 잠금 | 프로토타입 `rev`. 대화방 「되돌리기」·「바꾸기 전에 묻기」가 "그사이 바뀌었으면 반영하지 않는다"를 이 값으로 판단 |
-| 5 | **그때의 모습**은 `jsonb` 스냅샷 | 되돌리기 전 카드, 제안의 앞뒤, 이력서 버전, 카드 칩 제목처럼 원본이 바뀌거나 사라져도 남아야 하는 것 |
+| 4 | 카드는 `version` 열로 낙관적 잠금 | 프로토타입 `rev`. 「카드 바꾸기 전에 묻기」가 "그사이 바뀌었으면 반영하지 않는다"를 이 값으로 판단 |
+| 5 | **그때의 모습**은 `jsonb` 스냅샷 | 제안의 앞뒤, 이력서 버전, 카드 칩 제목처럼 원본이 바뀌거나 사라져도 남아야 하는 것 |
 | 6 | 계산할 수 있는 값은 저장하지 않는다 | 준비도, 자소서 완료 여부, 레이더, 타임라인, 오늘 답했는지 점, D-day, 휴지통 남은 날 |
 | 7 | 고정 목록은 조회 테이블 | 12개 역량. AI도 사용자도 새로 만들 수 없다 |
 
@@ -48,7 +49,6 @@ erDiagram
     experience_cards ||--o{ evidence_files : cites
 
     chat_rooms ||--o{ chat_messages : has
-    chat_rooms }o--o| experience_cards : "focus / last change"
     chat_messages }o--o| experience_cards : "card / chip (weak)"
     chat_messages ||--o| card_change_proposals : "confirm"
     chat_messages |o--o| github_runs : "github"
@@ -75,7 +75,7 @@ erDiagram
 ```
 
 **큰 줄기**: 계정 → 프로젝트 → (GitHub 레포 · 대화방 · 경험 카드) → 꺼내 쓰기(마스터 이력서 · 지원 기업).
-대화방과 카드는 **서로 묶이지 않는다** — 메시지 단위의 약한 참조와 패널 상태(`focus`)로만 이어진다 (§5 "대화방은 카드에 묶이지 않는다").
+대화방과 카드는 **서로 묶이지 않는다** — 메시지 단위의 약한 참조로만 이어진다 (§5 "대화방은 카드에 묶이지 않는다").
 
 ## 2. 도메인별 테이블
 
@@ -254,7 +254,7 @@ erDiagram
 | resume_line | varchar(200) default '' | 이력서 한 줄(명사형 종결). **처음엔 비어 있다** (출처와 상관없이). 채팅에서 써 달라고 하거나 사용자가 직접 고쳐 저장할 때만 바뀐다. **마스터 이력서와 공유하는 원본** |
 | retrospect | text default '' | 회고. 사용자만 쓴다 |
 | source | enum(`chat`,`github`,`manual`) | 만든 경로. 기록용이며 바꾸지 않는다. 화면의 GitHub 배지는 근거가 있는지로 판단한다 |
-| version | int default 1 | 낙관적 잠금 (프로토 `rev`). 제목·STAR·역량·이력서 한 줄이 바뀔 때마다(사용자·AI 모두) +1. **회고만 고치면 올리지 않는다**. 「되돌리기」도 옛 값으로 돌리지 않고 +1 (ABA 방지) |
+| version | int default 1 | 낙관적 잠금 (프로토 `rev`). 제목·STAR·역량·이력서 한 줄이 바뀔 때마다(사용자·AI 모두) +1. **회고만 고치면 올리지 않는다**. 줄어들지 않는다(옛 값으로 돌아가지 않음) |
 | created_at / updated_at | timestamptz | 목록은 `created_at` 최근순 |
 
 - **카드에 없는 것**: 기간·날짜(화면 어디에도 카드 시기를 표시하지 않는다), 역할, 한 줄 요약, AI 잠금 표시(`titled`·`auto`·`resumeLineEdited`·`aiLine`).
@@ -313,54 +313,53 @@ erDiagram
 - 커밋·PR은 짧은 글이라 저장한다. 레포 연결을 끊어도 남는다.
 - 행으로 두는 이유: 어떤 커밋·PR이 이미 카드가 됐는지 대조(초안 합치기, 열린 질문 §9)하려면.
 
-### 2.4 대화방
+### 2.4 대화방 ✅
 
-#### `chat_rooms` ⟂
+**「되돌리기」는 없다.** AI가 잘못 바꾸면 채팅에서 다시 고쳐 달라고 하거나 카드에서 직접 고친다. 반영 전에 확인하고 싶으면 「카드 바꾸기 전에 묻기」를 켠다.
+
+#### `chat_rooms`
 | 열 | 형 | 설명 |
 |---|---|---|
 | id | uuid **PK** | |
-| user_id | uuid FK | |
+| user_id | uuid FK→users CASCADE | |
 | project_id | uuid **NOT NULL** FK→projects CASCADE | 한 프로젝트에 여러 개 |
-| title | varchar(60) default '새 채팅' | 사용자가 정한다. 카드 제목과 무관 |
-| title_locked | boolean | 사용자가 이름을 바꿈 (프로토 `named`) |
-| is_daily | boolean | 오늘의 질문 방 |
-| focus_card_id | uuid? FK→experience_cards `ON DELETE SET NULL` | 오른쪽 패널에서 펼친 카드. **같은 프로젝트의 카드만** (트리거로 확인) |
-| last_change_card_id | uuid? FK→experience_cards `ON DELETE SET NULL` | 「되돌리기」 대상 |
-| last_change_before | jsonb? | 바뀌기 전 카드 전체. `last_change_card_id`가 있는데 이것이 비어 있으면 "이 변경이 카드를 만들었다" → 되돌리면 카드를 휴지통으로. CHECK `last_change_before IS NULL OR last_change_card_id IS NOT NULL` |
-| last_change_version | int? | 바꾼 직후 카드 `version`. 지금 카드와 다르면(사용자가 그 뒤 직접 고침) 되돌리지 않는다 |
-| last_message_at | timestamptz? | 마지막 메시지 시간. 대화방 목록 정렬(오늘의 질문 방은 맨 위 고정)과 홈 「이어서 대화하기」(오늘의 질문 방 제외)에 쓴다. 프로토 `updatedAt`. 새 오늘의 질문 방은 비어 있다 |
+| title | varchar(40)? | 비어 있으면 화면에 「새 채팅」. 첫 대화(내 말 + AI 답)가 끝나면 **AI가 한 번** 짓는다. 그 뒤로는 사용자가 바꿀 때만. 카드 제목과 무관 |
+| is_daily | boolean default false | 오늘의 질문 방. 이름은 「오늘의 질문」으로 고정(`title`을 쓰지 않는다) |
 | created_at | timestamptz | |
 
-- **UNIQUE (project_id) WHERE is_daily** — 오늘의 질문 방은 프로젝트마다 정확히 하나. 이름 바꾸기·삭제 금지(서비스 계층), 프로젝트와 함께만 휴지통으로 간다.
-- 되돌리기는 **방마다 마지막 한 번**만 기억한다 (§8 "변경 기록" 없앰) → 별도 이력 테이블 없이 열 세 개로 충분.
-- 카드를 휴지통으로 보내면 그 카드를 가리키는 `focus_card_id`·`last_change_*`를 비운다.
+- **UNIQUE (project_id) WHERE is_daily** — 오늘의 질문 방은 프로젝트마다 정확히 하나. 프로젝트를 만들 때 같은 트랜잭션에서 만든다. 이름 바꾸기·삭제 금지(서비스 계층) — 프로젝트와 함께만 지워진다.
+- **목록 순서**: 오늘의 질문 방이 맨 위, 그 아래는 **최근에 만든 방부터**(`created_at desc`). 대화해도 자리가 바뀌지 않는다.
+- 홈 「이어서 대화하기」는 방마다 가장 최근 메시지 시각으로 계산한다(오늘의 질문 방 제외). 따로 저장하지 않는다.
+- **서버에 두지 않는 것**: 오른쪽 패널에서 펼친 카드. 메시지를 보낼 때 그때 고른 카드 id를 함께 보내고, AI는 「제목을 …로 바꿔 줘」처럼 카드를 지정하지 않은 말을 그 카드에 적용한다. AI가 카드를 만들거나 고치면 응답을 보고 화면이 그 카드를 펼친다.
+- 대화방 삭제: 확인 후 즉시. 메시지·제안·분석 작업이 CASCADE로 지워지고 **카드는 남는다**.
 
 #### `chat_messages`
 | 열 | 형 | 설명 |
 |---|---|---|
 | id | uuid **PK** | |
-| chat_id | uuid FK→chat_rooms `ON DELETE CASCADE` | |
-| seq | bigint | 방 안 순서 (위에서부터 쌓인다) |
+| chat_id | uuid FK→chat_rooms CASCADE | |
 | sender | enum(`ai`,`me`) | |
 | body | text | |
-| kind | enum(`text`,`link_github`,`github`,`confirm`) | 글이 아닌 답의 종류 (chat-replies.md) |
+| kind | enum(`text`,`link_github`,`github`,`confirm`) | 글이 아닌 답의 종류 ([chat-replies.md](chat-replies.md)) |
 | card_id | uuid? FK→experience_cards `ON DELETE SET NULL` | `me`: 이 말이 들어간 카드 / `ai`: 이 질문이 묻는 카드 |
 | stage | enum(`situation`,`task`,`action`,`result`)? | AI가 물은 STAR 칸. 다음 답을 어디에 담을지 정한다 |
 | feed_state | enum(`fed`,`command`,`held`)? | `me`만. 카드에 담김 / 카드에 담지 않는 말(지시·거절) / 허락 대기 |
-| touch | jsonb? | **카드 칩** `{card_id, title, created, fields[]}`. `title`은 그때 제목 스냅샷 → 카드가 지워져도 칩이 남는다 |
-| daily_date | date? | 오늘의 질문이면 그 날짜 (사용자 시간대) |
-| trash_id | uuid? FK→trash_items `ON DELETE SET NULL` | 「휴지통으로 옮겼어요」 답에 붙는 휴지통 링크 |
-| created_at | timestamptz | |
+| touch | jsonb? | **카드 칩** `{card_id, title, created, fields[]}`. `title`은 그때 제목 스냅샷 — 카드가 지워져도 칩이 남는다 |
+| daily_date | date? | 오늘의 질문이면 그 날짜 (한국 날짜) |
+| created_at | timestamptz | 방 안 순서 (위에서부터 쌓인다) |
 
-- **UNIQUE (chat_id, daily_date) WHERE daily_date IS NOT NULL** — "같은 날에는 같은 질문". 첫 조회 때 만들거나(create-on-read) 날마다 배치로 만든다.
-- 칩을 누를 때 카드 상태는 계산한다: 살아 있음 → 펼치기 / `deleted_at` 있음 → 「휴지통으로 옮긴 카드예요」 / 행 없음 → 「지워진 카드예요」. 그래서 `touch.card_id`는 FK가 아닌 jsonb 안의 값이다.
+- **UNIQUE (chat_id, daily_date) WHERE daily_date IS NOT NULL** — 하루에 질문 하나.
+- **오늘의 질문은 매일 0시(한국 시간) 배치**가 진행 중이고 보관하지 않은 모든 프로젝트에 미리 만든다. 비어 있는 STAR 칸이 있는 카드가 있으면 그 칸을 묻고(`card_id`·`stage`), 없으면 있었던 일을 떠올리게 하는 질문. 배치가 다시 돌아도 UNIQUE로 하루 하나. *운영 메모: 비용이 커지면 "최근 N일 안에 접속한 사용자만"으로 줄인다 (테이블 변경 없음).*
+- 칩을 누를 때 카드 상태는 계산한다: 보임 → 펼치기 / 프로젝트가 보관됨 → 「보관함에 있는 카드예요」 / 행 없음 → 「지워진 카드예요」. 그래서 `touch.card_id`는 FK가 아닌 jsonb 안의 값이다.
 - 「오늘 답했는지」 점 = 프로젝트가 진행 중(§2.2) ∧ 오늘 날짜의 `me` 메시지가 그 방에 없음 (저장하지 않음).
-- 인덱스: `(chat_id, seq)`, `(card_id)`.
+- 카드를 지운 뒤의 답(「… 카드를 지웠어요」)은 일반 글이다.
+- 인덱스: `(chat_id, created_at)`, `(card_id)`.
 
 #### `card_change_proposals` — 「카드 바꾸기 전에 묻기」 (메시지 1:0..1)
 | 열 | 형 | 설명 |
 |---|---|---|
 | message_id | uuid **PK FK→chat_messages** CASCADE | `kind='confirm'` 메시지 |
+| chat_id | uuid FK→chat_rooms CASCADE | 부분 유일 제약용 |
 | op | enum(`create`,`update`,`delete`) | |
 | card_id | uuid | `create`는 미리 정한 id. FK 없음(아직 없거나 사라질 수 있다) |
 | base_version | int? | 제안할 때 카드 `version`. 반영 때 다르면 `fail` |
@@ -369,13 +368,15 @@ erDiagram
 | held_message_ids | uuid[] | 허락을 기다리며 붙잡아 둔 `me` 메시지 |
 | command_message_id | uuid? | 「제목을 …로 바꿔 줘」 같은 지시 메시지 |
 | follow_up | jsonb? | 허락 뒤 이어서 보낼 AI 말 `{text, stage, card_id, touch}` |
-| status | enum(`wait`,`ok`,`no`,`fail`) | 반영 / 거절(말은 카드에 담지 않음) / 실패(그사이 카드가 바뀌었거나 휴지통) |
+| status | enum(`wait`,`ok`,`no`,`fail`,`superseded`) | 반영 / 거절(말은 카드에 담지 않음) / 실패(그사이 카드가 바뀌었거나 지워짐·보관됨) / 새 말과 합쳐 다시 물음 |
 | decided_at | timestamptz? | |
 
+- **UNIQUE (chat_id) WHERE status='wait'** — 대화방마다 기다리는 제안은 하나. 기다리는 동안 새 말을 하면 앞 제안은 `superseded`(「새 말과 합쳐 다시 물었어요」)로 닫고, 붙잡혀 있던 말과 새 말을 함께 반영한 제안을 새로 만든다.
 - 「항상 허용」 = `status='ok'` + `users.card_perm='auto'`를 한 트랜잭션에서.
+- **삭제(`op='delete'`)는 토글이 꺼져 있어도 항상 이 제안으로 묻는다** (삭제는 언제나 확인 후 즉시).
 - 반영(`update`)할 때도 지금 카드의 **회고는 그대로 둔다**. 회고는 `version`을 올리지 않으므로, 허락을 기다리는 사이 고친 회고가 제안의 `after`로 덮이지 않게 하려는 것이다.
 
-#### `github_runs` — 레포 분석 작업 (메시지 1:0..1)
+#### `github_runs` — 레포 분석 작업
 화면을 떠나도 이어지므로 서버 작업으로 둔다 (프로토타입은 메모리에서 돌고 새로고침하면 「멈춤」).
 
 | 열 | 형 | 설명 |
@@ -383,7 +384,8 @@ erDiagram
 | id | uuid **PK** | |
 | user_id, project_id | uuid FK CASCADE | |
 | message_id | uuid? FK→chat_messages CASCADE | 대화방에서 돌렸으면. 프로젝트 화면 「GitHub로 경험 카드 만들기」는 비어 있음 |
-| repo_count / commit_count / pr_count | int? | 한 번의 분석은 프로젝트에 연결된 **레포 모두**를 읽는다. 레포는 초안의 `evidence.repo`에 있다. `connect`(아직 연결 없음)면 비어 있다 |
+| repo_github_id | bigint? | 분석한 레포 (프로젝트당 하나). `connect`(아직 연결 없음)면 비어 있다 |
+| commit_count / pr_count | int? | 분석 때 센 값 |
 | status | enum(`connect`,`running`,`error`,`ready`,`empty`,`done`) | 「멈춤」은 `running`인데 작업이 살아 있지 않을 때 (계산) |
 | step | smallint | 0–4: 레포 정보 → 커밋·PR → 파일 구조 → 코드 → 경험 카드로 정리 |
 | error | text? | |
@@ -395,11 +397,12 @@ erDiagram
 | id | uuid **PK** | |
 | run_id | uuid FK CASCADE | |
 | draft_key | varchar | `card_source_keys`와 같은 키 |
-| payload | jsonb | `{title, star{}, competencies[], evidence}` 초안 그대로 (이력서 한 줄은 없다 — 카드가 되면 비어 있다) |
-| picked | boolean | 사용자가 고름 |
-| made_card_id | uuid? (FK 없음) | 고른 초안으로 만든 카드 (프로토 `madeIds`). 카드 칩처럼 살아 있음 / 휴지통 / 「지워진 카드예요」를 가려야 하므로 FK로 비우지 않는다 |
+| title | varchar(50) | 초안 제목. 정리한 뒤에도 남는다 |
+| payload | jsonb? | `{star{}, competencies[], evidence}` 초안 그대로 (이력서 한 줄은 없다 — 카드가 되면 비어 있다) |
+| made_card_id | uuid? (FK 없음) | 고른 초안으로 만든 카드. 칩처럼 보임 / 보관함 / 「지워진 카드예요」를 가려야 해서 FK로 비우지 않는다 |
 
-- 초안은 카드가 되기 전까지만 의미가 있어 jsonb 한 칸. 카드가 되면 `experience_cards` + 근거 테이블로 풀어 쓴다.
+- **고르기 전까지**는 초안이 모두 남아 언제든 돌아와 고를 수 있다(`status='ready'`).
+- 「카드 만들기」로 고른 초안이 카드가 되면(`done`) **고르지 않은 초안 행은 지우고**, 고른 초안은 `payload`를 비우고 `title`·`made_card_id`만 남긴다. 메시지에는 "초안 N개 중 M개로 카드를 만들었어요"와 만든 카드 목록이 보인다. 남은 초안이 필요하면 다시 분석한다(이미 카드가 된 초안은 나오지 않는다).
 
 ### 2.5 지원 기업
 
@@ -559,7 +562,7 @@ erDiagram
 | 프로젝트 → 경험 카드 | 1 : N (카드 쪽 필수) | §5 |
 | 프로젝트 → 대화방 | 1 : N, 1개 이상 (오늘의 질문 방) | §5, §5.2 |
 | 프로젝트 → 레포 | 1 : N, 레포는 계정 안에서 프로젝트 하나에만 | §5.1, 프로토타입 `linkRepo` |
-| 대화방 ↔ 카드 | **직접 관계 없음**. 메시지·패널·되돌리기의 약한 참조만 | §5 |
+| 대화방 ↔ 카드 | **직접 관계 없음**. 메시지의 약한 참조만 | §5 |
 | 카드 ↔ 역량 | N : M, 카드당 0–3 | §5.3 |
 | 자소서 문항 ↔ 카드 | N : M, 1개 이상 | §7 |
 | 면접 질문 → 카드 | N : 0..1 | |
@@ -575,14 +578,14 @@ erDiagram
 | 프로젝트 삭제 | 대화방·메시지·카드·근거·이력서 항목·분석 작업 (CASCADE) | 지원 기업 (카드 연결은 아래 카드 삭제 규칙대로) |
 | 프로젝트 보관 | 숨김: 대화방·카드. 끊음: 그 카드들의 자소서 연결·이력서 줄·이력서 항목, 면접 `card_id`·기술 `from_card_id` 비움 | 카드 칩, 만든 카드 목록, 중복 방지 키, 레포 연결 |
 | 프로젝트 꺼내기 | 대화방·카드가 돌아온다 | 끊은 연결은 돌아오지 않는다 |
-| 카드 삭제 | 역량·중복 키·근거·자소서 연결·이력서 줄 (CASCADE) | 메시지 `card_id`·면접 `card_id`·대화방 `focus` → `SET NULL`. 칩·만든 카드 목록은 스냅샷 제목으로 「지워진 카드예요」 |
-| 대화방 삭제 | 메시지 | 카드 ("대화방을 지워도 카드는 남는다") |
+| 카드 삭제 | 역량·중복 키·근거·자소서 연결·이력서 줄 (CASCADE) | 메시지 `card_id`·면접 `card_id` → `SET NULL`. 칩·만든 카드 목록은 스냅샷 제목으로 「지워진 카드예요」 |
+| 대화방 삭제 | 메시지·제안·분석 작업 | 카드 ("대화방을 지워도 카드는 남는다") |
 | 지원 기업 삭제 | 문항·질문 | 카드 |
 | 레포 연결 끊기 | 프로젝트의 레포 열을 비움 | 카드와 근거 |
 | 계정 탈퇴 | 전부 (CASCADE) | — |
 
 - 오늘의 질문 방은 혼자 지우거나 이름을 바꿀 수 없다.
-- 대화방 「되돌리기」: `last_change_version = 카드.version`일 때만. 카드를 만든 변경을 되돌릴 때의 동작(휴지통이 없어짐)은 대화방 도메인에서 정한다. 그 밖에는 `last_change_before`로 되돌리되 **회고와 사용자가 고친 이력서 한 줄은 그대로**, `version`은 +1.
+- 대화방 「되돌리기」는 없다 (§2.4).
 
 ## 5. 결정이 필요한 것
 
@@ -612,7 +615,7 @@ erDiagram
 | `.key`, `.evidence.keys[]` | `card_source_keys` |
 | `.evidence.{commits,prs,files}` | `evidence_commits` · `evidence_prs` · `evidence_files` |
 | `.rev` / `.titled`, `.auto`, `.aiLine`, `.resumeLineEdited`, `.period`, `.role`, `.summary`, `.evidence.files[].code` | `version` / 모두 없앰 |
-| `chats[]` (`focus`, `last`, `daily`, `named`) | `chat_rooms` |
+| `chats[]` (`daily`, `title`) | `chat_rooms`. `focus`(기기에만)·`last`(되돌리기 없앰)·`named`·`updatedAt`은 없앰 |
 | `chats[].msgs[]` (`done`/`command`/`hold`) | `chat_messages` (`feed_state`) |
 | `msg.pending` | `card_change_proposals` |
 | `msg.gh` (`drafts`, `picked`, `madeIds`) | `github_runs`, `github_run_drafts` |
